@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   isValidServerUrl,
   loadServerEndpointUrl,
@@ -26,6 +26,29 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
   const [bootstrapPin, setBootstrapPin] = useState<string>('');
   const [serverUrl, setServerUrl] = useState<string>(() => loadServerEndpointUrl());
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [ftsState, setFtsState] = useState<{
+    fts_required: boolean;
+    claim_allowed: boolean;
+    hostname?: string;
+    os_user?: string;
+    local_ips?: string[];
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const base = (serverUrl || '').trim().replace(/\/+$/, '');
+    const url = base ? `${base}/api/admin/state` : '/api/admin/state';
+    fetch(url)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && typeof data.fts_required === 'boolean') {
+          setFtsState(data);
+        }
+      })
+      .catch(() => {
+        // Static-offline fallback
+      });
+  }, [isOpen, serverUrl]);
 
   if (!isOpen) return null;
 
@@ -47,6 +70,47 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
             Close
           </button>
         </div>
+
+        {ftsState?.fts_required && (
+          <div className="rounded-lg border border-amber-500/50 bg-amber-950/30 p-2.5 text-[11px] space-y-1.5">
+            <div className="font-bold text-amber-200">
+              First-Time Admin Setup (Local Host Only)
+            </div>
+            {ftsState.claim_allowed ? (
+              <>
+                <div className="font-mono text-[10px] text-slate-200">
+                  Host: {ftsState.hostname} · User: {ftsState.os_user} · IPs: {(ftsState.local_ips || []).join(', ')}
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const base = (serverUrl || '').trim().replace(/\/+$/, '');
+                    const url = base ? `${base}/api/admin/fts-claim` : '/api/admin/fts-claim';
+                    const res = await fetch(url, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ pubkey: keyId.trim() || 'creator-primary-key' }),
+                    });
+                    if (res.ok) {
+                      onAuthenticated({ role: 'creator', keyId: keyId.trim() || 'creator-primary-key' });
+                      onClose();
+                    } else {
+                      const err = await res.json().catch(() => ({}));
+                      setErrorMsg(err.error || 'FTS claim failed');
+                    }
+                  }}
+                  className="w-full rounded bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-500"
+                >
+                  Claim First Admin (Creator)
+                </button>
+              </>
+            ) : (
+              <div className="text-rose-200">
+                Unclaimed Server — Complete First-Time Admin Setup directly on the host machine running anyMD-win-x64.exe before connecting remotely.
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="space-y-2 text-xs">
           <label className="block space-y-1">

@@ -95,6 +95,8 @@ import {
   addAdminOperator,
   revokeAdminOperator,
   filterAdminLogs,
+  captureFtsHostIdentity,
+  evaluateFtsClaim,
 } from '../src/security/remoteAdminAuth';
 import {
   validateAndRunSandboxedExtension,
@@ -1653,5 +1655,45 @@ pass = super-secret-pass
     } finally {
       (globalThis as Record<string, unknown>).localStorage = prevStorage;
     }
+  });
+
+  it('captures host identity and enforces loopback-only First-Time Admin Setup (403 remote, 409 repeat)', () => {
+    const fts = captureFtsHostIdentity('ZENBOOK-LORI', 'lorik', ['192.168.1.129']);
+    expect(fts.hostname).toBe('ZENBOOK-LORI');
+    expect(fts.os_user).toBe('lorik');
+    expect(fts.local_ips).toContain('127.0.0.1');
+    expect(fts.local_ips).toContain('192.168.1.129');
+    expect(fts.fts_completed).toBe(false);
+
+    const remoteDenied = evaluateFtsClaim({
+      remoteIp: '192.168.1.50',
+      providedToken: fts.fts_claim_token,
+      pubkey: 'creator-1',
+      ftsState: fts,
+      adminCount: 0,
+    });
+    expect(remoteDenied.ok).toBe(false);
+    expect(remoteDenied.statusCode).toBe(403);
+
+    const localOk = evaluateFtsClaim({
+      remoteIp: '127.0.0.1',
+      providedToken: fts.fts_claim_token,
+      pubkey: 'creator-1',
+      ftsState: fts,
+      adminCount: 0,
+    });
+    expect(localOk.ok).toBe(true);
+    expect(localOk.statusCode).toBe(200);
+    expect(localOk.updatedFts?.fts_completed).toBe(true);
+
+    const repeatConflict = evaluateFtsClaim({
+      remoteIp: '127.0.0.1',
+      providedToken: '',
+      pubkey: 'creator-2',
+      ftsState: localOk.updatedFts!,
+      adminCount: 1,
+    });
+    expect(repeatConflict.ok).toBe(false);
+    expect(repeatConflict.statusCode).toBe(409);
   });
 });

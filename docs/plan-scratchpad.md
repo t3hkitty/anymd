@@ -2398,3 +2398,8 @@
 ## 20261215-1150 (Pacific Time) — Live `/api/admin/*` Endpoints in `desktop-host/Program.cs`
 - Wired `/api/admin/state`, `/api/admin/pending`, `/api/admin/config|folders|folder-schema|admins|extensions`, `/api/admin/pending/{id}/approve|reject` (with `403` self-approval block), `/api/admin/logs`, `/api/admin/backup-zip`, `/anymdadmin` (`302` -> `/?admin=1`), and `/api/vault/` `..` traversal guard (`403`) into `desktop-host/Program.cs`.
 - Added `VaultWorkspaceLayout` render test (`62/62` tests passing), rebuilt `release/anyMD-win-x64.exe` (`429568` bytes, `PE_Subsystem=2`), and verified live HTTP smoke tests.
+
+## 20261215-1202 (Pacific Time) — Host-Locked First-Time Admin Setup (FTS)
+- Added `InitFtsHostIdentity()` in `desktop-host/Program.cs` (auto-capturing `Environment.MachineName`, `Environment.UserName`, active IPv4 NICs + `127.0.0.1`, and persisting `.anymd/fts-host.yaml` with `admin_count = 0` on fresh launch).
+- Updated `GET /api/admin/state` to gate host identity behind `IPAddress.IsLoopback` and added `POST /api/admin/fts-claim` (`403` for non-loopback, `409` if already claimed, `200` on valid local claim).
+- Added `captureFtsHostIdentity` / `evaluateFtsClaim` in `src/security/remoteAdminAuth.ts` and FTS UI in `src/components/AdminLoginModal.tsx`.

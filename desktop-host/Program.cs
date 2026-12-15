@@ -43,6 +43,52 @@ namespace AnymdHost
 
         private static readonly ConcurrentQueue<string> AuditLogs = new ConcurrentQueue<string>();
 
+        private static string FtsHostname = "";
+        private static string FtsOsUser = "";
+        private static List<string> FtsLocalIps = new List<string>();
+        private static string FtsClaimToken = "";
+        private static bool FtsCompleted = false;
+        private static int AdminCount = 0;
+
+        private static void InitFtsHostIdentity()
+        {
+            FtsHostname = Environment.MachineName;
+            FtsOsUser = Environment.UserName;
+            FtsLocalIps = new List<string>();
+            FtsLocalIps.Add("127.0.0.1");
+            try
+            {
+                foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                    foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                    {
+                        if (ua.Address.AddressFamily == AddressFamily.InterNetwork)
+                        {
+                            string ip = ua.Address.ToString();
+                            if (!FtsLocalIps.Contains(ip)) FtsLocalIps.Add(ip);
+                        }
+                    }
+                }
+            }
+            catch { }
+            FtsClaimToken = Guid.NewGuid().ToString("N");
+            FtsCompleted = false;
+            AdminCount = 0;
+            try
+            {
+                string dir = Path.Combine(Directory.GetCurrentDirectory(), ".anymd");
+                Directory.CreateDirectory(dir);
+                string yaml = string.Format(
+                    "hostname: \"{0}\"\nos_user: \"{1}\"\nfts_completed: false\ncaptured_at: \"{2}\"\n",
+                    FtsHostname.Replace("\"", "\\\""),
+                    FtsOsUser.Replace("\"", "\\\""),
+                    DateTime.UtcNow.ToString("o"));
+                File.WriteAllText(Path.Combine(dir, "fts-host.yaml"), yaml, Encoding.UTF8);
+            }
+            catch { }
+        }
+
         private sealed class PendingItem
         {
             public string ChangeId { get; set; }
@@ -333,6 +379,7 @@ namespace AnymdHost
                 Application.SetCompatibleTextRenderingDefault(false);
 
                 var assets = LoadEmbeddedDist();
+                InitFtsHostIdentity();
                 int port = requestedPort > 0 ? requestedPort : GetFreePort();
                 string bindHost = host == "0.0.0.0" ? "+" : host;
                 string prefix = string.Format("http://{0}:{1}/", bindHost, port);
@@ -675,12 +722,52 @@ namespace AnymdHost
 
                 if (req.HttpMethod == "GET" && path == "/api/admin/state")
                 {
-                    bool alwaysGh;
-                    string ghUrl;
-                    ReadLocalServerSettings(out alwaysGh, out ghUrl);
-                    WriteJson(res, 200, string.Format(
-                        "{{\"ok\":true,\"lan_only_no_cloud\":false,\"exposed_folders\":[\"accounting\",\"inventory\",\"operations\",\"general\"],\"pending_count\":{0},\"admin_count\":1,\"rclone_remotes\":[]}}",
-                        PendingStore.Count));
+                    bool isLoopback = req.RemoteEndPoint != null && IPAddress.IsLoopback(req.RemoteEndPoint.Address);
+                    bool ftsRequired = !FtsCompleted && AdminCount == 0;
+                    if (isLoopback)
+                    {
+                        var ipJson = new List<string>();
+                        foreach (var ip in FtsLocalIps) ipJson.Add("\"" + ip + "\"");
+                        WriteJson(res, 200, string.Format(
+                            "{{\"ok\":true,\"fts_required\":{0},\"claim_allowed\":true,\"hostname\":\"{1}\",\"os_user\":\"{2}\",\"local_ips\":[{3}],\"fts_claim_token\":\"{4}\",\"lan_only_no_cloud\":false,\"exposed_folders\":[\"accounting\",\"inventory\",\"operations\",\"general\"],\"pending_count\":{5},\"admin_count\":{6},\"rclone_remotes\":[]}}",
+                            ftsRequired ? "true" : "false",
+                            FtsHostname.Replace("\\", "\\\\").Replace("\"", "\\\""),
+                            FtsOsUser.Replace("\\", "\\\\").Replace("\"", "\\\""),
+                            string.Join(",", ipJson),
+                            FtsClaimToken,
+                            PendingStore.Count,
+                            AdminCount));
+                    }
+                    else
+                    {
+                        WriteJson(res, 200, string.Format(
+                            "{{\"ok\":true,\"fts_required\":{0},\"claim_allowed\":false,\"lan_only_no_cloud\":false,\"exposed_folders\":[\"accounting\",\"inventory\",\"operations\",\"general\"],\"pending_count\":{1},\"admin_count\":{2},\"rclone_remotes\":[]}}",
+                            ftsRequired ? "true" : "false",
+                            PendingStore.Count,
+                            AdminCount));
+                    }
+                    return;
+                }
+
+                if (req.HttpMethod == "POST" && path == "/api/admin/fts-claim")
+                {
+                    bool isLoopback = req.RemoteEndPoint != null && IPAddress.IsLoopback(req.RemoteEndPoint.Address);
+                    if (!isLoopback)
+                    {
+                        AuditLogs.Enqueue("[warn] 403 non-loopback FTS claim rejected");
+                        WriteJson(res, 403, "{\"error\":\"First-Time Admin Setup can only be claimed from the local host machine.\"}");
+                        return;
+                    }
+                    if (FtsCompleted || AdminCount > 0)
+                    {
+                        WriteJson(res, 409, "{\"error\":\"First-Time Admin Setup already completed.\"}");
+                        return;
+                    }
+                    FtsCompleted = true;
+                    AdminCount = 1;
+                    FtsClaimToken = "";
+                    AuditLogs.Enqueue(string.Format("[info] FTS claimed on {0} ({1})", FtsHostname, FtsOsUser));
+                    WriteJson(res, 200, "{\"ok\":true,\"fts_completed\":true,\"admin_count\":1}");
                     return;
                 }
 

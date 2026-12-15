@@ -89,3 +89,85 @@ export function filterAdminLogs(logs: QaLogEntry[], filter: AdminLogFilter): QaL
   }
   return logs.filter((l) => /ext\.|extension|sandbox/i.test(`${l.source} ${l.message}`));
 }
+
+export interface FtsHostIdentity {
+  hostname: string;
+  os_user: string;
+  local_ips: string[];
+  fts_completed: boolean;
+  captured_at: string;
+  fts_claim_token: string;
+}
+
+export function captureFtsHostIdentity(
+  hostname: string,
+  osUser: string,
+  localIps: string[]
+): FtsHostIdentity {
+  const ips = Array.from(new Set(['127.0.0.1', ...localIps.filter(Boolean)]));
+  return {
+    hostname: hostname.trim() || 'localhost',
+    os_user: osUser.trim() || 'local-user',
+    local_ips: ips,
+    fts_completed: false,
+    captured_at: new Date().toISOString(),
+    fts_claim_token: `fts-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+  };
+}
+
+export function evaluateFtsClaim(input: {
+  remoteIp: string;
+  providedToken: string;
+  pubkey: string;
+  ftsState: FtsHostIdentity;
+  adminCount: number;
+}): {
+  ok: boolean;
+  statusCode: 200 | 403 | 409;
+  error?: string;
+  updatedFts?: FtsHostIdentity;
+  operator?: AdminOperator;
+} {
+  const ip = (input.remoteIp || '').trim();
+  const isLoopback = ip === '127.0.0.1' || ip === '::1' || ip === 'localhost';
+  if (!isLoopback) {
+    return {
+      ok: false,
+      statusCode: 403,
+      error: 'First-Time Admin Setup can only be claimed from the local host machine.',
+    };
+  }
+  if (input.ftsState.fts_completed || input.adminCount > 0) {
+    return {
+      ok: false,
+      statusCode: 409,
+      error: 'First-Time Admin Setup already completed.',
+    };
+  }
+  if (
+    input.ftsState.fts_claim_token &&
+    input.providedToken !== input.ftsState.fts_claim_token
+  ) {
+    return {
+      ok: false,
+      statusCode: 403,
+      error: 'Invalid FTS claim token.',
+    };
+  }
+  const pubkey = (input.pubkey || '').trim() || 'creator-primary-key';
+  return {
+    ok: true,
+    statusCode: 200,
+    updatedFts: {
+      ...input.ftsState,
+      fts_completed: true,
+      fts_claim_token: '',
+    },
+    operator: {
+      pubkey,
+      label: `Primary Creator (${input.ftsState.hostname})`,
+      role: 'creator',
+      added_at: new Date().toISOString(),
+    },
+  };
+}
