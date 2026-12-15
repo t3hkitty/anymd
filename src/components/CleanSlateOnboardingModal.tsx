@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { generateAutoOperatorKeypair } from '../security/remoteAdminAuth';
 import {
   buildLanTestingBundleZip,
   exportAllLocalDataZip,
@@ -38,6 +39,27 @@ export const CleanSlateOnboardingModal: React.FC<CleanSlateOnboardingModalProps>
   const [dontShowAgain, setDontShowAgain] = useState<boolean>(() => loadOnboardingDontShow());
   const [seedDemo, setSeedDemo] = useState<boolean>(true);
   const [statusMsg, setStatusMsg] = useState<string>('');
+  const [ftsHost, setFtsHost] = useState<{
+    fts_required: boolean;
+    claim_allowed: boolean;
+    hostname?: string;
+    os_user?: string;
+    fts_claim_token?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    fetch('/api/admin/state')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && typeof data.fts_required === 'boolean') {
+          setFtsHost(data);
+        }
+      })
+      .catch(() => {
+        // Static-offline fallback
+      });
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -64,6 +86,39 @@ export const CleanSlateOnboardingModal: React.FC<CleanSlateOnboardingModalProps>
             Close
           </button>
         </div>
+
+        {ftsHost?.fts_required && ftsHost.claim_allowed && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/50 bg-amber-950/30 p-3">
+            <span className="text-xs font-semibold text-amber-200">
+              First-Time Admin Setup ready for {ftsHost.os_user} @ {ftsHost.hostname}
+            </span>
+            <button
+              type="button"
+              onClick={async () => {
+                const kp = generateAutoOperatorKeypair(
+                  ftsHost.hostname || 'localhost',
+                  ftsHost.os_user || 'operator',
+                  'creator'
+                );
+                const res = await fetch('/api/admin/fts-claim', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    pubkey: kp.pubkey,
+                    fts_claim_token: ftsHost.fts_claim_token || '',
+                  }),
+                });
+                if (res.ok) {
+                  setFtsHost({ ...ftsHost, fts_required: false });
+                  setStatusMsg(`Claimed First Admin (${kp.label}) ✓`);
+                }
+              }}
+              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500"
+            >
+              Admin Setup: Claim This Host ({ftsHost.os_user} @ {ftsHost.hostname})
+            </button>
+          </div>
+        )}
 
         {hasExistingLocalData && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/30 p-3">

@@ -2403,3 +2403,8 @@
 - Added `InitFtsHostIdentity()` in `desktop-host/Program.cs` (auto-capturing `Environment.MachineName`, `Environment.UserName`, active IPv4 NICs + `127.0.0.1`, and persisting `.anymd/fts-host.yaml` with `admin_count = 0` on fresh launch).
 - Updated `GET /api/admin/state` to gate host identity behind `IPAddress.IsLoopback` and added `POST /api/admin/fts-claim` (`403` for non-loopback, `409` if already claimed, `200` on valid local claim).
 - Added `captureFtsHostIdentity` / `evaluateFtsClaim` in `src/security/remoteAdminAuth.ts` and FTS UI in `src/components/AdminLoginModal.tsx`.
+
+## 20261215-1209 (Pacific Time) — Zero-Typing One-Click FTS & Saved Keypair Export/Import
+- Added `SavedLocalKeypair`, `generateAutoOperatorKeypair`, `exportKeypairBundleJson`, and `importKeypairBundleJson` in `src/security/remoteAdminAuth.ts`.
+- Updated `src/components/AdminLoginModal.tsx` to auto-fetch `/api/admin/state`, hide manual Keypair ID / PIN inputs during local FTS (`Claim First Admin on This Machine`), show remote unclaimed notice when `!claim_allowed`, and provide a **Saved Local Keypairs** dropdown + **Copy / Export Keypair Bundle** + **Import Keypair** for returning/remote admins.
+- Added **Admin Setup: Claim This Host (`<os_user> @ <hostname>`)** directly inside `src/components/CleanSlateOnboardingModal.tsx`.

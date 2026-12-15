@@ -97,6 +97,10 @@ import {
   filterAdminLogs,
   captureFtsHostIdentity,
   evaluateFtsClaim,
+  generateAutoOperatorKeypair,
+  loadSavedLocalKeypairs,
+  exportKeypairBundleJson,
+  importKeypairBundleJson,
 } from '../src/security/remoteAdminAuth';
 import {
   validateAndRunSandboxedExtension,
@@ -1695,5 +1699,12 @@ pass = super-secret-pass
     });
     expect(repeatConflict.ok).toBe(false);
     expect(repeatConflict.statusCode).toBe(409);
+
+    const kp = generateAutoOperatorKeypair('ZENBOOK-LORI', 'lorik', 'creator');
+    expect(kp.id).toBe('creator-ZENBOOK-LORI-lorik');
+    expect(loadSavedLocalKeypairs().some((k) => k.id === kp.id)).toBe(true);
+    const bundle = exportKeypairBundleJson(kp);
+    const imported = importKeypairBundleJson(bundle);
+    expect(imported?.pubkey).toBe(kp.pubkey);
   });
 });

@@ -171,3 +171,60 @@ export function evaluateFtsClaim(input: {
     },
   };
 }
+
+export interface SavedLocalKeypair {
+  id: string;
+  label: string;
+  role: 'creator' | 'it_crowd';
+  pubkey: string;
+  created_at: string;
+}
+
+const SAVED_KEYPAIRS_KEY = 'anymd_saved_local_keypairs_v1';
+
+export function loadSavedLocalKeypairs(): SavedLocalKeypair[] {
+  return loadStickyPrefs<SavedLocalKeypair[]>(SAVED_KEYPAIRS_KEY, []);
+}
+
+export function saveLocalKeypair(kp: SavedLocalKeypair): SavedLocalKeypair[] {
+  const current = loadSavedLocalKeypairs().filter((k) => k.id !== kp.id);
+  const next = [kp, ...current];
+  saveStickyPrefs(SAVED_KEYPAIRS_KEY, next);
+  return next;
+}
+
+export function generateAutoOperatorKeypair(
+  hostname: string,
+  osUser: string,
+  role: 'creator' | 'it_crowd' = 'creator'
+): SavedLocalKeypair {
+  const cleanHost = (hostname || 'localhost').replace(/[^a-zA-Z0-9_-]/g, '-');
+  const cleanUser = (osUser || 'operator').replace(/[^a-zA-Z0-9_-]/g, '-');
+  const id = `${role}-${cleanHost}-${cleanUser}`;
+  const kp: SavedLocalKeypair = {
+    id,
+    label: `${cleanUser} @ ${cleanHost}`,
+    role,
+    pubkey: `${id}-${Math.random().toString(36).slice(2, 10)}`,
+    created_at: new Date().toISOString(),
+  };
+  saveLocalKeypair(kp);
+  return kp;
+}
+
+export function exportKeypairBundleJson(kp: SavedLocalKeypair): string {
+  return JSON.stringify({ kind: 'anymd-operator-keypair', version: 1, keypair: kp }, null, 2);
+}
+
+export function importKeypairBundleJson(raw: string): SavedLocalKeypair | null {
+  try {
+    const parsed = JSON.parse(raw) as { keypair?: SavedLocalKeypair };
+    if (parsed?.keypair?.id && parsed.keypair.pubkey) {
+      saveLocalKeypair(parsed.keypair);
+      return parsed.keypair;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
