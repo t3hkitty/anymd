@@ -1632,4 +1632,26 @@ pass = super-secret-pass
     expect(approved.bakSnapshot).toBe('v1');
     expect(rejectPendingChange('nonexistent', 'admin-b').removed).toBe(false);
   });
+
+  it('renders Admin Login and Control Center Dashboard inside VaultWorkspaceLayout', async () => {
+    const prevStorage = (globalThis as Record<string, unknown>).localStorage;
+    (globalThis as Record<string, unknown>).localStorage = {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+      clear: () => {},
+      key: () => null,
+      length: 0,
+    };
+    try {
+      const React = await import('react');
+      const { renderToStaticMarkup } = await import('react-dom/server');
+      const { VaultWorkspaceLayout } = await import('../src/components/VaultWorkspaceLayout');
+      const html = renderToStaticMarkup(React.createElement(VaultWorkspaceLayout));
+      expect(html).toContain('Admin Login');
+      expect(html).toContain('anyMD Control Center Dashboard');
+    } finally {
+      (globalThis as Record<string, unknown>).localStorage = prevStorage;
+    }
+  });
 });

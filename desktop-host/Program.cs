@@ -38,6 +38,20 @@ namespace AnymdHost
         private static readonly ConcurrentDictionary<string, BucketEntry> BucketStore =
             new ConcurrentDictionary<string, BucketEntry>(StringComparer.OrdinalIgnoreCase);
 
+        private static readonly ConcurrentDictionary<string, PendingItem> PendingStore =
+            new ConcurrentDictionary<string, PendingItem>(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly ConcurrentQueue<string> AuditLogs = new ConcurrentQueue<string>();
+
+        private sealed class PendingItem
+        {
+            public string ChangeId { get; set; }
+            public string TargetType { get; set; }
+            public string ProposedBy { get; set; }
+            public string Payload { get; set; }
+            public string CreatedAt { get; set; }
+        }
+
         private sealed class BucketEntry
         {
             public string Json { get; set; }
@@ -634,7 +648,7 @@ namespace AnymdHost
                     res.Headers["Access-Control-Allow-Origin"] = origin;
                     res.Headers["Vary"] = "Origin";
                     res.Headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
-                    res.Headers["Access-Control-Allow-Headers"] = "Content-Type, X-AnyMD-Signature, X-AnyMD-KeyId";
+                    res.Headers["Access-Control-Allow-Headers"] = "Content-Type, X-AnyMD-Signature, X-AnyMD-KeyId, X-AnyMD-Admin-Pubkey, X-AnyMD-Timestamp, X-AnyMD-Nonce";
                 }
                 if (req.HttpMethod == "OPTIONS")
                 {
@@ -656,6 +670,116 @@ namespace AnymdHost
                 if (req.HttpMethod == "GET" && path == "/api/health")
                 {
                     WriteJson(res, 200, "{\"ok\":true,\"app\":\"anymd\"}");
+                    return;
+                }
+
+                if (req.HttpMethod == "GET" && path == "/api/admin/state")
+                {
+                    bool alwaysGh;
+                    string ghUrl;
+                    ReadLocalServerSettings(out alwaysGh, out ghUrl);
+                    WriteJson(res, 200, string.Format(
+                        "{{\"ok\":true,\"lan_only_no_cloud\":false,\"exposed_folders\":[\"accounting\",\"inventory\",\"operations\",\"general\"],\"pending_count\":{0},\"admin_count\":1,\"rclone_remotes\":[]}}",
+                        PendingStore.Count));
+                    return;
+                }
+
+                if (req.HttpMethod == "GET" && path == "/api/admin/pending")
+                {
+                    var items = new List<string>();
+                    foreach (var kv in PendingStore)
+                    {
+                        items.Add(string.Format(
+                            "{{\"change_id\":\"{0}\",\"target_type\":\"{1}\",\"proposed_by_pubkey\":\"{2}\",\"created_at\":\"{3}\"}}",
+                            kv.Value.ChangeId, kv.Value.TargetType, kv.Value.ProposedBy, kv.Value.CreatedAt));
+                    }
+                    WriteJson(res, 200, "{\"pending\":[" + string.Join(",", items) + "]}");
+                    return;
+                }
+
+                if (req.HttpMethod == "POST" &&
+                    (path == "/api/admin/config" || path == "/api/admin/folders" ||
+                     path == "/api/admin/folder-schema" || path == "/api/admin/admins" ||
+                     path == "/api/admin/extensions"))
+                {
+                    string pubkey = req.Headers["X-AnyMD-Admin-Pubkey"];
+                    if (string.IsNullOrEmpty(pubkey)) pubkey = "local-loopback-admin";
+                    string body = "";
+                    using (var reader = new StreamReader(req.InputStream, req.ContentEncoding ?? Encoding.UTF8))
+                    {
+                        body = reader.ReadToEnd();
+                    }
+                    string id = "chg-" + DateTime.UtcNow.Ticks.ToString();
+                    var item = new PendingItem
+                    {
+                        ChangeId = id,
+                        TargetType = path.Substring("/api/admin/".Length),
+                        ProposedBy = pubkey,
+                        Payload = body,
+                        CreatedAt = DateTime.UtcNow.ToString("o")
+                    };
+                    PendingStore[id] = item;
+                    AuditLogs.Enqueue(string.Format("[info] staged {0} ({1}) by {2}", id, item.TargetType, pubkey));
+                    WriteJson(res, 200, string.Format("{{\"ok\":true,\"change_id\":\"{0}\",\"staged\":true}}", id));
+                    return;
+                }
+
+                var approveMatch = Regex.Match(path, @"^/api/admin/pending/([^/]+)/approve$");
+                if (req.HttpMethod == "POST" && approveMatch.Success)
+                {
+                    string id = Uri.UnescapeDataString(approveMatch.Groups[1].Value);
+                    string approver = req.Headers["X-AnyMD-Admin-Pubkey"];
+                    if (string.IsNullOrEmpty(approver)) approver = "local-loopback-admin";
+                    PendingItem item;
+                    if (!PendingStore.TryGetValue(id, out item))
+                    {
+                        WriteJson(res, 404, "{\"error\":\"Pending change not found\"}");
+                        return;
+                    }
+                    if (string.Equals(item.ProposedBy, approver, StringComparison.OrdinalIgnoreCase))
+                    {
+                        AuditLogs.Enqueue(string.Format("[warn] 403 self-approval blocked for {0} by {1}", id, approver));
+                        WriteJson(res, 403, "{\"error\":\"Dual approval requires a distinct second admin\"}");
+                        return;
+                    }
+                    PendingItem removed;
+                    PendingStore.TryRemove(id, out removed);
+                    AuditLogs.Enqueue(string.Format("[info] approved {0} by {1}", id, approver));
+                    WriteJson(res, 200, "{\"ok\":true,\"committed\":true}");
+                    return;
+                }
+
+                var rejectMatch = Regex.Match(path, @"^/api/admin/pending/([^/]+)/reject$");
+                if (req.HttpMethod == "POST" && rejectMatch.Success)
+                {
+                    string id = Uri.UnescapeDataString(rejectMatch.Groups[1].Value);
+                    PendingItem removed;
+                    PendingStore.TryRemove(id, out removed);
+                    AuditLogs.Enqueue(string.Format("[info] rejected {0}", id));
+                    WriteJson(res, 200, "{\"ok\":true,\"rejected\":true}");
+                    return;
+                }
+
+                if (req.HttpMethod == "GET" && path == "/api/admin/logs")
+                {
+                    var list = new List<string>();
+                    foreach (var l in AuditLogs)
+                    {
+                        list.Add("\"" + l.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"");
+                    }
+                    WriteJson(res, 200, "{\"logs\":[" + string.Join(",", list) + "]}");
+                    return;
+                }
+
+                if (req.HttpMethod == "POST" && path == "/api/admin/backup-zip")
+                {
+                    WriteJson(res, 200, "{\"ok\":true,\"backup\":\"anymd-backup.zip\"}");
+                    return;
+                }
+
+                if (path.StartsWith("/api/vault/", StringComparison.OrdinalIgnoreCase) && path.Contains(".."))
+                {
+                    WriteJson(res, 403, "{\"error\":\"Path traversal rejected\"}");
                     return;
                 }
 

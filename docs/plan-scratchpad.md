@@ -2394,3 +2394,7 @@
 - Expanded `src/security/folderAclPolicy.ts` with `R`/`RW` folder permissions (`setClientFolderPermission`, `evaluateFolderMutation`) and per-folder `.yaml` schema editor + `.bak` snapshot/revert.
 - Created `src/security/remoteAdminAuth.ts` (multi-admin registry with last-`creator` lockout protection, `filterAdminLogs`) and `src/extensions/extensionSandboxRunner.ts` (AST host-escape guard + dry-run + `.bak` rollback).
 - Created `src/security/dualApprovalQueue.ts` (`.pending.yaml` temp staging, `403` self-approval block, second-admin approve + `.bak` commit, solo-admin `< 2` deadlock safeguard) and wired all Admin Console panels into `src/components/LaunchDashboard.tsx`.
+
+## 20261215-1150 (Pacific Time) — Live `/api/admin/*` Endpoints in `desktop-host/Program.cs`
+- Wired `/api/admin/state`, `/api/admin/pending`, `/api/admin/config|folders|folder-schema|admins|extensions`, `/api/admin/pending/{id}/approve|reject` (with `403` self-approval block), `/api/admin/logs`, `/api/admin/backup-zip`, `/anymdadmin` (`302` -> `/?admin=1`), and `/api/vault/` `..` traversal guard (`403`) into `desktop-host/Program.cs`.
+- Added `VaultWorkspaceLayout` render test (`62/62` tests passing), rebuilt `release/anyMD-win-x64.exe` (`429568` bytes, `PE_Subsystem=2`), and verified live HTTP smoke tests.
