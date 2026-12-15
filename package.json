@@ -7,9 +7,14 @@
     "test": "tests"
   },
   "scripts": {
-    "build": "node -e \"console.log('🌸 Building AnyMD frontend chunks and compiling modules... (=^.^=)')\"",
+    "dev": "vite --host",
+    "build": "vite build",
+    "package:exe": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package_exe.ps1",
+    "typecheck": "tsc --noEmit --target ES2022 --module ESNext --moduleResolution Bundler --jsx react-jsx --strict --skipLibCheck src/types/readerPlugins.ts src/utils/yamlFrontmatterParser.ts src/utils/offlineBridge.ts src/utils/stickyPrefs.ts src/utils/zettelSerial.ts src/utils/localFilePicker.ts src/utils/sqlBridge.ts src/utils/zipVirtualFolder.ts src/sync/conflictStore.ts src/sync/SyncStatusIndicator.tsx src/components/AccessibleInfoModals.tsx src/components/OnboardingModal.tsx src/components/VaultIndexingStatusBadge.tsx src/components/LiveVaultWorkspace.tsx src/anymd-core/extensionManifest.ts src/anymd-core/pluginMetaStore.ts src/anymd-core/AnymdHooks.ts src/anymd-core/anyzipDock.ts src/anymd-core/moduleRegistry.ts src/anymd-core/schemaRegistry.ts src/shims/sharedKawaiiUi.tsx",
+    "lint": "node scripts/check_guardrails.mjs",
     "build:apks": "powershell -ExecutionPolicy Bypass -File scripts/build_all_apks.ps1",
-    "test": "node tests/test_suite.js",
+    "test": "vitest run",
+    "test:stress": "vitest run tests/monolithBundles.stress.test.ts",
     "lint:pii": "python scripts/scrub_pii_and_spam.py"
   },
   "keywords": [],
@@ -19,10 +24,21 @@
     "@types/crypto-js": "^4.2.2",
     "@types/node": "^26.3.0",
     "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
     "ts-node": "^10.9.2",
-    "typescript": "^7.0.2"
+    "typescript": "^5.7.3",
+    "vite": "^6.0.11",
+    "vitest": "^3.0.5"
   },
   "dependencies": {
-    "react": "^19.2.8"
+    "canvas-confetti": "^1.9.3",
+    "jszip": "^3.10.2",
+    "lucide-react": "^0.469.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
   }
 }

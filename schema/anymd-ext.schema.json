@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://anymd.app/schemas/anymd-ext.schema.json",
+  "title": "anyMD Extension Manifest",
+  "type": "object",
+  "required": ["id", "extensionName", "version", "namespace", "hooks"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,47}$"
+    },
+    "extensionName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$"
+    },
+    "namespace": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{1,31}$"
+    },
+    "minHostVersion": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "vault.read",
+          "vault.write",
+          "search",
+          "editor.view",
+          "editor.insert",
+          "asset.index",
+          "ocr",
+          "sync.remote",
+          "automation.dispatch",
+          "audit",
+          "presentation.badge"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "hooks": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "onFileDiscovered",
+          "onSidecarWrite",
+          "onShardCompact",
+          "onQueryTranslate",
+          "onCloudSync"
+        ]
+      },
+      "uniqueItems": true
+    }
+  },
+  "additionalProperties": true
+}

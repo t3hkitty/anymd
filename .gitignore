@@ -28,3 +28,9 @@ deploy_meow.sh
 deploy_*.sh
 *.env
 *.env.local
+
+.anymd/
+
+desktop-host/.webview2-cache/
+desktop-host/bin/
+desktop-host/obj/

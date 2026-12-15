@@ -30,21 +30,58 @@ class PlaceholderGenerator {
       return { status: 'already_exists', filePath, title: cleanTitle };
     }
 
-    const tags = Array.isArray(book.tags) ? book.tags : ['wishlist'];
+    const tags = Array.isArray(book.tags) ? [...book.tags] : ['wishlist'];
     if (!tags.includes('wishlist')) tags.push('wishlist');
 
+    const virtualFolders = Array.isArray(book.virtual_folders) 
+      ? [...book.virtual_folders] 
+      : ['Wishlist', 'Acquisitions'];
+
+    const cleanIsbn = (book.isbn || '').toString().trim();
+    const cleanSeries = (book.series || '').toString().trim();
+    const cleanYear = book.releaseDate ? parseInt(book.releaseDate.substring(0, 4), 10) : (book.year || null);
+
+    // Deterministic unique ID and volume serial
+    const slug = (cleanIsbn || `${cleanAuthor}-${cleanTitle}`).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const uid = `kb-${slug.substring(0, 36)}`;
+    const bookSerial = `${uid}-${new Date().toISOString().replace(/[-:T]/g, '').substring(0, 13)}`;
+
     const frontmatter = {
+      uid: uid,
+      book_serial: bookSerial,
       title: cleanTitle,
       author: cleanAuthor,
+      creator_display: cleanAuthor,
+      creator_id: book.creator_id || null,
+      medium: book.medium || 'general_ebook',
       publisher: book.publisher || '',
-      isbn: book.isbn || '',
+      isbn: cleanIsbn,
       asin: book.asin || '',
       release_date: book.releaseDate || '',
       status: 'wishlist',
       source_list: book.sourceList || 'Curated Ingestion',
       cover_url: book.coverUrl || '',
       created_at: new Date().toISOString(),
+      added_at: new Date().toISOString(),
       tags: tags,
+      virtual_folders: virtualFolders,
+      major_category: book.major_category || 'Fiction',
+      primary_tag: book.primary_tag || (tags.length > 0 ? tags[0] : 'wishlist'),
+      genres: Array.isArray(book.genres) ? book.genres : [],
+      content_warnings: Array.isArray(book.content_warnings) ? book.content_warnings : [],
+      disambiguators: {
+        series: cleanSeries || null,
+        volume: book.volume !== undefined ? book.volume : null,
+        year: isNaN(cleanYear) ? null : cleanYear,
+        publisher_or_source: book.publisher || book.sourceList || null,
+        identifier: cleanIsbn || book.asin || null
+      },
+      dedupe_policy: {
+        on_same_identity_key: 'alt_format_single_entry',
+        on_name_collision_diff_context: 'keep_separate',
+        on_ambiguous_match: 'quarantine_review'
+      },
+      review_status: 'none',
       acquisition: {
         checked_at: null,
         gutenberg_url: null,

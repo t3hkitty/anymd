@@ -38,6 +38,15 @@ import { importVaultFromEncryptedZip } from '../export/zipVaultImporter';
 // Community modal
 import { CommunityShareModal } from '../community/CommunityShareModal';
 import { SpatialRoutineDirectorModal } from './SpatialRoutineDirectorModal';
+import {
+  OnboardingModal,
+  ONBOARDING_PREFS_KEY,
+  DEFAULT_ONBOARDING_PREFS,
+  type OnboardingPrefs,
+} from './OnboardingModal';
+import { LiveVaultWorkspace } from './LiveVaultWorkspace';
+import type { PickedVaultFile } from '../utils/localFilePicker';
+import { loadStickyPrefs } from '../utils/stickyPrefs';
 import { UnifiedImportStudioModal } from './UnifiedImportStudioModal';
 import { CardScannerModal } from './CardScannerModal';
 import { HomeInsuranceScannerModal } from './HomeInsuranceScannerModal';
@@ -128,6 +137,51 @@ export const VaultWorkspaceLayout: React.FC = () => {
   // Navigation & View State
   const [activeTab, setActiveTab] = useState<MainTab>(() => (localStorage.getItem('anymd_active_tab') as MainTab) || 'vaults');
   const [activeMode, setActiveMode] = useState<ModeType>('WORK');
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(() => {
+    const saved = loadStickyPrefs<OnboardingPrefs>(ONBOARDING_PREFS_KEY, DEFAULT_ONBOARDING_PREFS);
+    return !saved.completed && !saved.dontShowAgain;
+  });
+  const [liveVaultFiles, setLiveVaultFiles] = useState<PickedVaultFile[]>(() => {
+    try {
+      const raw = localStorage.getItem('anymd_last_picked_files_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return [];
+  });
+  const [isLiveVaultMode, setIsLiveVaultMode] = useState<boolean>(true);
+
+  useEffect(() => {
+    const openOnboarding = () => setIsOnboardingOpen(true);
+    const openSettings = () => setIsSettingsOpen(true);
+    const onFilesLoaded = (e: Event) => {
+      const detail = (e as CustomEvent<{ files?: PickedVaultFile[] }>).detail;
+      if (detail?.files && Array.isArray(detail.files)) {
+        setLiveVaultFiles(detail.files);
+        setIsLiveVaultMode(true);
+        try {
+          localStorage.setItem('anymd_last_picked_files_v1', JSON.stringify(detail.files));
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+    };
+    window.addEventListener('anymd:open-onboarding', openOnboarding);
+    window.addEventListener('anymd:open-settings', openSettings);
+    window.addEventListener('anymd:open-vault-config', openSettings);
+    window.addEventListener('anymd:files-loaded', onFilesLoaded);
+    return () => {
+      window.removeEventListener('anymd:open-onboarding', openOnboarding);
+      window.removeEventListener('anymd:open-settings', openSettings);
+      window.removeEventListener('anymd:open-vault-config', openSettings);
+      window.removeEventListener('anymd:files-loaded', onFilesLoaded);
+    };
+  }, []);
+
   const [activeCategory, setActiveCategory] = useState<CategoryType>('Books');
   const [activeVault, setActiveVault] = useState<VaultId>(() => (localStorage.getItem('anymd_active_vault') as VaultId) || 'anymd-main');
   const [viewLayout, setViewLayout] = useState<ViewLayoutType>('Grid');
@@ -883,6 +937,95 @@ export const VaultWorkspaceLayout: React.FC = () => {
   const panelBg = isLightMode ? 'bg-white border-neutral-200 shadow-sm' : 'bg-neutral-900 border-neutral-800';
   const panelInner = isLightMode ? 'bg-neutral-50 border-neutral-200' : 'bg-neutral-950 border-neutral-800/80';
   const textMuted = isLightMode ? 'text-neutral-500' : 'text-neutral-400';
+
+  if (isLiveVaultMode) {
+    return (
+      <>
+        <LiveVaultWorkspace
+          files={liveVaultFiles}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onFilesLoaded={(files) => {
+            setLiveVaultFiles(files);
+            try {
+              localStorage.setItem('anymd_last_picked_files_v1', JSON.stringify(files));
+            } catch {
+              // Ignore storage quota errors
+            }
+          }}
+        />
+        <SettingsDrawer
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          isLightMode={isLightMode}
+          onLightModeChange={setIsLightMode}
+          accentColor={accentColor}
+          onAccentColorChange={setAccentColor}
+          themeStyleSet={themeStyleSet}
+          onThemeStyleSetChange={setThemeStyleSet}
+          geminiApiKey={geminiApiKey}
+          onGeminiApiKeyChange={setGeminiApiKey}
+          n8nEndpoint={n8nEndpoint}
+          onN8nEndpointChange={setN8nEndpoint}
+          webhookType={webhookType}
+          onWebhookTypeChange={setWebhookType}
+          anymdWebhookEndpoint={anymdWebhookEndpoint}
+          onAnymdWebhookEndpointChange={setAnymdWebhookEndpoint}
+          uiGuardEnabled={uiGuardEnabled}
+          onUiGuardEnabledChange={(val) => {
+            setUiGuardEnabled(val);
+            if (val) setIsUiGuardLocked(true);
+          }}
+          uiGuardPin={uiGuardPin}
+          onUiGuardPinChange={setUiGuardPin}
+          mobileLocalhostEnabled={mobileLocalhostEnabled}
+          onMobileLocalhostEnabledChange={setMobileLocalhostEnabled}
+          vaultLoadSource={vaultLoadSource}
+          onVaultLoadSourceChange={(vid, src) => {
+            setVaultLoadSource((prev) => ({ ...prev, [vid]: src as any }));
+          }}
+          pluginState={pluginState}
+          onTogglePlugin={(id) => {
+            setPluginState((prev) => {
+              const next = {
+                ...prev,
+                enabledPlugins: {
+                  ...prev.enabledPlugins,
+                  [id]: !prev.enabledPlugins[id],
+                },
+              };
+              savePluginState(next);
+              return next;
+            });
+          }}
+          onOpenDiagnosticLogs={() => setIsDiagnosticLogsOpen(true)}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+        />
+        <OnboardingModal
+          isOpen={isOnboardingOpen}
+          onClose={() => {
+            setIsOnboardingOpen(false);
+            setIsLiveVaultMode(true);
+          }}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onApplyPersonalizedPlugins={(enabledPlugins) => {
+            setIsLiveVaultMode(true);
+            setPluginState((prev) => {
+              const next = {
+                ...prev,
+                enabledPlugins: {
+                  ...prev.enabledPlugins,
+                  ...enabledPlugins,
+                },
+              };
+              savePluginState(next);
+              return next;
+            });
+          }}
+        />
+      </>
+    );
+  }
 
   return (
     <div className={`flex h-screen font-sans overflow-hidden transition-colors duration-300 ${rootBg}`}>
@@ -1712,7 +1855,96 @@ export const VaultWorkspaceLayout: React.FC = () => {
                     <div className="grid grid-cols-1 gap-4">
                       {vaultList.map((v) => {
                         const currentSource = vaultLoadSource[v.id] || 'local_storage';
-                        return (
+                        if (isLiveVaultMode) {
+    return (
+      <>
+        <LiveVaultWorkspace
+          files={liveVaultFiles}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onFilesLoaded={(files) => {
+            setLiveVaultFiles(files);
+            try {
+              localStorage.setItem('anymd_last_picked_files_v1', JSON.stringify(files));
+            } catch {
+              // Ignore storage quota errors
+            }
+          }}
+        />
+        <SettingsDrawer
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          isLightMode={isLightMode}
+          onLightModeChange={setIsLightMode}
+          accentColor={accentColor}
+          onAccentColorChange={setAccentColor}
+          themeStyleSet={themeStyleSet}
+          onThemeStyleSetChange={setThemeStyleSet}
+          geminiApiKey={geminiApiKey}
+          onGeminiApiKeyChange={setGeminiApiKey}
+          n8nEndpoint={n8nEndpoint}
+          onN8nEndpointChange={setN8nEndpoint}
+          webhookType={webhookType}
+          onWebhookTypeChange={setWebhookType}
+          anymdWebhookEndpoint={anymdWebhookEndpoint}
+          onAnymdWebhookEndpointChange={setAnymdWebhookEndpoint}
+          uiGuardEnabled={uiGuardEnabled}
+          onUiGuardEnabledChange={(val) => {
+            setUiGuardEnabled(val);
+            if (val) setIsUiGuardLocked(true);
+          }}
+          uiGuardPin={uiGuardPin}
+          onUiGuardPinChange={setUiGuardPin}
+          mobileLocalhostEnabled={mobileLocalhostEnabled}
+          onMobileLocalhostEnabledChange={setMobileLocalhostEnabled}
+          vaultLoadSource={vaultLoadSource}
+          onVaultLoadSourceChange={(vid, src) => {
+            setVaultLoadSource((prev) => ({ ...prev, [vid]: src as any }));
+          }}
+          pluginState={pluginState}
+          onTogglePlugin={(id) => {
+            setPluginState((prev) => {
+              const next = {
+                ...prev,
+                enabledPlugins: {
+                  ...prev.enabledPlugins,
+                  [id]: !prev.enabledPlugins[id],
+                },
+              };
+              savePluginState(next);
+              return next;
+            });
+          }}
+          onOpenDiagnosticLogs={() => setIsDiagnosticLogsOpen(true)}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+        />
+        <OnboardingModal
+          isOpen={isOnboardingOpen}
+          onClose={() => {
+            setIsOnboardingOpen(false);
+            setIsLiveVaultMode(true);
+          }}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onApplyPersonalizedPlugins={(enabledPlugins) => {
+            setIsLiveVaultMode(true);
+            setPluginState((prev) => {
+              const next = {
+                ...prev,
+                enabledPlugins: {
+                  ...prev.enabledPlugins,
+                  ...enabledPlugins,
+                },
+              };
+              savePluginState(next);
+              return next;
+            });
+          }}
+        />
+      </>
+    );
+  }
+
+  return (
                           <div key={v.id} className="flex flex-col md:flex-row md:items-center justify-between p-3 rounded-lg bg-neutral-950 border border-neutral-900 gap-3 text-xs">
                             <div className="space-y-1">
                               <span className="font-bold text-slate-100">{v.name}</span>
@@ -2161,7 +2393,96 @@ export const VaultWorkspaceLayout: React.FC = () => {
                     {vaultList.map((v) => {
                       const currentSource = vaultLoadSource[v.id] || 'local_storage';
                       const isMounted = !!vaultFolders[v.id];
-                      return (
+                      if (isLiveVaultMode) {
+    return (
+      <>
+        <LiveVaultWorkspace
+          files={liveVaultFiles}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onFilesLoaded={(files) => {
+            setLiveVaultFiles(files);
+            try {
+              localStorage.setItem('anymd_last_picked_files_v1', JSON.stringify(files));
+            } catch {
+              // Ignore storage quota errors
+            }
+          }}
+        />
+        <SettingsDrawer
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          isLightMode={isLightMode}
+          onLightModeChange={setIsLightMode}
+          accentColor={accentColor}
+          onAccentColorChange={setAccentColor}
+          themeStyleSet={themeStyleSet}
+          onThemeStyleSetChange={setThemeStyleSet}
+          geminiApiKey={geminiApiKey}
+          onGeminiApiKeyChange={setGeminiApiKey}
+          n8nEndpoint={n8nEndpoint}
+          onN8nEndpointChange={setN8nEndpoint}
+          webhookType={webhookType}
+          onWebhookTypeChange={setWebhookType}
+          anymdWebhookEndpoint={anymdWebhookEndpoint}
+          onAnymdWebhookEndpointChange={setAnymdWebhookEndpoint}
+          uiGuardEnabled={uiGuardEnabled}
+          onUiGuardEnabledChange={(val) => {
+            setUiGuardEnabled(val);
+            if (val) setIsUiGuardLocked(true);
+          }}
+          uiGuardPin={uiGuardPin}
+          onUiGuardPinChange={setUiGuardPin}
+          mobileLocalhostEnabled={mobileLocalhostEnabled}
+          onMobileLocalhostEnabledChange={setMobileLocalhostEnabled}
+          vaultLoadSource={vaultLoadSource}
+          onVaultLoadSourceChange={(vid, src) => {
+            setVaultLoadSource((prev) => ({ ...prev, [vid]: src as any }));
+          }}
+          pluginState={pluginState}
+          onTogglePlugin={(id) => {
+            setPluginState((prev) => {
+              const next = {
+                ...prev,
+                enabledPlugins: {
+                  ...prev.enabledPlugins,
+                  [id]: !prev.enabledPlugins[id],
+                },
+              };
+              savePluginState(next);
+              return next;
+            });
+          }}
+          onOpenDiagnosticLogs={() => setIsDiagnosticLogsOpen(true)}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+        />
+        <OnboardingModal
+          isOpen={isOnboardingOpen}
+          onClose={() => {
+            setIsOnboardingOpen(false);
+            setIsLiveVaultMode(true);
+          }}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onApplyPersonalizedPlugins={(enabledPlugins) => {
+            setIsLiveVaultMode(true);
+            setPluginState((prev) => {
+              const next = {
+                ...prev,
+                enabledPlugins: {
+                  ...prev.enabledPlugins,
+                  ...enabledPlugins,
+                },
+              };
+              savePluginState(next);
+              return next;
+            });
+          }}
+        />
+      </>
+    );
+  }
+
+  return (
                         <div key={v.id} className="flex flex-col md:flex-row md:items-center justify-between p-4 rounded-xl bg-neutral-950 border border-neutral-900 gap-4 text-xs font-mono">
                           <div className="space-y-1">
                             <div className="flex items-center space-x-2">
@@ -2286,6 +2607,27 @@ export const VaultWorkspaceLayout: React.FC = () => {
           });
         }}
         onOpenDiagnosticLogs={() => setIsDiagnosticLogsOpen(true)}
+        onOpenOnboarding={() => setIsOnboardingOpen(true)}
+      />
+
+      {/* Visual-Preview Onboarding Modal */}
+      <OnboardingModal
+        isOpen={isOnboardingOpen}
+        onClose={() => setIsOnboardingOpen(false)}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        onApplyPersonalizedPlugins={(enabledPlugins) => {
+          setPluginState(prev => {
+            const next = {
+              ...prev,
+              enabledPlugins: {
+                ...prev.enabledPlugins,
+                ...enabledPlugins,
+              },
+            };
+            savePluginState(next);
+            return next;
+          });
+        }}
       />
 
       {/* Plugin Manager Modal */}
@@ -2328,6 +2670,27 @@ export const VaultWorkspaceLayout: React.FC = () => {
           });
         }}
         onOpenDiagnosticLogs={() => setIsDiagnosticLogsOpen(true)}
+        onOpenOnboarding={() => setIsOnboardingOpen(true)}
+      />
+
+      {/* Visual-Preview Onboarding Modal */}
+      <OnboardingModal
+        isOpen={isOnboardingOpen}
+        onClose={() => setIsOnboardingOpen(false)}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        onApplyPersonalizedPlugins={(enabledPlugins) => {
+          setPluginState(prev => {
+            const next = {
+              ...prev,
+              enabledPlugins: {
+                ...prev.enabledPlugins,
+                ...enabledPlugins,
+              },
+            };
+            savePluginState(next);
+            return next;
+          });
+        }}
       />
 
       {/* Add Vault Modal */}
@@ -2428,7 +2791,96 @@ export const VaultWorkspaceLayout: React.FC = () => {
           meta: { selectedFile, tocCount: rendered.toc.length, length: selectedFileContent.length }
         });
 
-        return (
+        if (isLiveVaultMode) {
+    return (
+      <>
+        <LiveVaultWorkspace
+          files={liveVaultFiles}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onFilesLoaded={(files) => {
+            setLiveVaultFiles(files);
+            try {
+              localStorage.setItem('anymd_last_picked_files_v1', JSON.stringify(files));
+            } catch {
+              // Ignore storage quota errors
+            }
+          }}
+        />
+        <SettingsDrawer
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          isLightMode={isLightMode}
+          onLightModeChange={setIsLightMode}
+          accentColor={accentColor}
+          onAccentColorChange={setAccentColor}
+          themeStyleSet={themeStyleSet}
+          onThemeStyleSetChange={setThemeStyleSet}
+          geminiApiKey={geminiApiKey}
+          onGeminiApiKeyChange={setGeminiApiKey}
+          n8nEndpoint={n8nEndpoint}
+          onN8nEndpointChange={setN8nEndpoint}
+          webhookType={webhookType}
+          onWebhookTypeChange={setWebhookType}
+          anymdWebhookEndpoint={anymdWebhookEndpoint}
+          onAnymdWebhookEndpointChange={setAnymdWebhookEndpoint}
+          uiGuardEnabled={uiGuardEnabled}
+          onUiGuardEnabledChange={(val) => {
+            setUiGuardEnabled(val);
+            if (val) setIsUiGuardLocked(true);
+          }}
+          uiGuardPin={uiGuardPin}
+          onUiGuardPinChange={setUiGuardPin}
+          mobileLocalhostEnabled={mobileLocalhostEnabled}
+          onMobileLocalhostEnabledChange={setMobileLocalhostEnabled}
+          vaultLoadSource={vaultLoadSource}
+          onVaultLoadSourceChange={(vid, src) => {
+            setVaultLoadSource((prev) => ({ ...prev, [vid]: src as any }));
+          }}
+          pluginState={pluginState}
+          onTogglePlugin={(id) => {
+            setPluginState((prev) => {
+              const next = {
+                ...prev,
+                enabledPlugins: {
+                  ...prev.enabledPlugins,
+                  [id]: !prev.enabledPlugins[id],
+                },
+              };
+              savePluginState(next);
+              return next;
+            });
+          }}
+          onOpenDiagnosticLogs={() => setIsDiagnosticLogsOpen(true)}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+        />
+        <OnboardingModal
+          isOpen={isOnboardingOpen}
+          onClose={() => {
+            setIsOnboardingOpen(false);
+            setIsLiveVaultMode(true);
+          }}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onApplyPersonalizedPlugins={(enabledPlugins) => {
+            setIsLiveVaultMode(true);
+            setPluginState((prev) => {
+              const next = {
+                ...prev,
+                enabledPlugins: {
+                  ...prev.enabledPlugins,
+                  ...enabledPlugins,
+                },
+              };
+              savePluginState(next);
+              return next;
+            });
+          }}
+        />
+      </>
+    );
+  }
+
+  return (
           <div 
             onClick={(e) => {
               if (e.target === e.currentTarget) {
@@ -2450,7 +2902,96 @@ export const VaultWorkspaceLayout: React.FC = () => {
                       {/* Kawaii Badge status indicators */}
                       {(() => {
                         const badge = getKawaiiBadge(status, type);
-                        return (
+                        if (isLiveVaultMode) {
+    return (
+      <>
+        <LiveVaultWorkspace
+          files={liveVaultFiles}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onFilesLoaded={(files) => {
+            setLiveVaultFiles(files);
+            try {
+              localStorage.setItem('anymd_last_picked_files_v1', JSON.stringify(files));
+            } catch {
+              // Ignore storage quota errors
+            }
+          }}
+        />
+        <SettingsDrawer
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          isLightMode={isLightMode}
+          onLightModeChange={setIsLightMode}
+          accentColor={accentColor}
+          onAccentColorChange={setAccentColor}
+          themeStyleSet={themeStyleSet}
+          onThemeStyleSetChange={setThemeStyleSet}
+          geminiApiKey={geminiApiKey}
+          onGeminiApiKeyChange={setGeminiApiKey}
+          n8nEndpoint={n8nEndpoint}
+          onN8nEndpointChange={setN8nEndpoint}
+          webhookType={webhookType}
+          onWebhookTypeChange={setWebhookType}
+          anymdWebhookEndpoint={anymdWebhookEndpoint}
+          onAnymdWebhookEndpointChange={setAnymdWebhookEndpoint}
+          uiGuardEnabled={uiGuardEnabled}
+          onUiGuardEnabledChange={(val) => {
+            setUiGuardEnabled(val);
+            if (val) setIsUiGuardLocked(true);
+          }}
+          uiGuardPin={uiGuardPin}
+          onUiGuardPinChange={setUiGuardPin}
+          mobileLocalhostEnabled={mobileLocalhostEnabled}
+          onMobileLocalhostEnabledChange={setMobileLocalhostEnabled}
+          vaultLoadSource={vaultLoadSource}
+          onVaultLoadSourceChange={(vid, src) => {
+            setVaultLoadSource((prev) => ({ ...prev, [vid]: src as any }));
+          }}
+          pluginState={pluginState}
+          onTogglePlugin={(id) => {
+            setPluginState((prev) => {
+              const next = {
+                ...prev,
+                enabledPlugins: {
+                  ...prev.enabledPlugins,
+                  [id]: !prev.enabledPlugins[id],
+                },
+              };
+              savePluginState(next);
+              return next;
+            });
+          }}
+          onOpenDiagnosticLogs={() => setIsDiagnosticLogsOpen(true)}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+        />
+        <OnboardingModal
+          isOpen={isOnboardingOpen}
+          onClose={() => {
+            setIsOnboardingOpen(false);
+            setIsLiveVaultMode(true);
+          }}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onApplyPersonalizedPlugins={(enabledPlugins) => {
+            setIsLiveVaultMode(true);
+            setPluginState((prev) => {
+              const next = {
+                ...prev,
+                enabledPlugins: {
+                  ...prev.enabledPlugins,
+                  ...enabledPlugins,
+                },
+              };
+              savePluginState(next);
+              return next;
+            });
+          }}
+        />
+      </>
+    );
+  }
+
+  return (
                           <span className={`px-2 py-0.5 rounded text-[10px] font-mono border flex items-center gap-1 ${badge.style}`}>
                             <span>{badge.emoji}</span>
                             <span>{badge.label}</span>
@@ -2459,7 +3000,96 @@ export const VaultWorkspaceLayout: React.FC = () => {
                       })()}
                       {tags.map(t => {
                         const tagBadge = getKawaiiBadge('', t);
-                        return (
+                        if (isLiveVaultMode) {
+    return (
+      <>
+        <LiveVaultWorkspace
+          files={liveVaultFiles}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onFilesLoaded={(files) => {
+            setLiveVaultFiles(files);
+            try {
+              localStorage.setItem('anymd_last_picked_files_v1', JSON.stringify(files));
+            } catch {
+              // Ignore storage quota errors
+            }
+          }}
+        />
+        <SettingsDrawer
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          isLightMode={isLightMode}
+          onLightModeChange={setIsLightMode}
+          accentColor={accentColor}
+          onAccentColorChange={setAccentColor}
+          themeStyleSet={themeStyleSet}
+          onThemeStyleSetChange={setThemeStyleSet}
+          geminiApiKey={geminiApiKey}
+          onGeminiApiKeyChange={setGeminiApiKey}
+          n8nEndpoint={n8nEndpoint}
+          onN8nEndpointChange={setN8nEndpoint}
+          webhookType={webhookType}
+          onWebhookTypeChange={setWebhookType}
+          anymdWebhookEndpoint={anymdWebhookEndpoint}
+          onAnymdWebhookEndpointChange={setAnymdWebhookEndpoint}
+          uiGuardEnabled={uiGuardEnabled}
+          onUiGuardEnabledChange={(val) => {
+            setUiGuardEnabled(val);
+            if (val) setIsUiGuardLocked(true);
+          }}
+          uiGuardPin={uiGuardPin}
+          onUiGuardPinChange={setUiGuardPin}
+          mobileLocalhostEnabled={mobileLocalhostEnabled}
+          onMobileLocalhostEnabledChange={setMobileLocalhostEnabled}
+          vaultLoadSource={vaultLoadSource}
+          onVaultLoadSourceChange={(vid, src) => {
+            setVaultLoadSource((prev) => ({ ...prev, [vid]: src as any }));
+          }}
+          pluginState={pluginState}
+          onTogglePlugin={(id) => {
+            setPluginState((prev) => {
+              const next = {
+                ...prev,
+                enabledPlugins: {
+                  ...prev.enabledPlugins,
+                  [id]: !prev.enabledPlugins[id],
+                },
+              };
+              savePluginState(next);
+              return next;
+            });
+          }}
+          onOpenDiagnosticLogs={() => setIsDiagnosticLogsOpen(true)}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+        />
+        <OnboardingModal
+          isOpen={isOnboardingOpen}
+          onClose={() => {
+            setIsOnboardingOpen(false);
+            setIsLiveVaultMode(true);
+          }}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onApplyPersonalizedPlugins={(enabledPlugins) => {
+            setIsLiveVaultMode(true);
+            setPluginState((prev) => {
+              const next = {
+                ...prev,
+                enabledPlugins: {
+                  ...prev.enabledPlugins,
+                  ...enabledPlugins,
+                },
+              };
+              savePluginState(next);
+              return next;
+            });
+          }}
+        />
+      </>
+    );
+  }
+
+  return (
                           <span key={t} className={`px-2 py-0.5 rounded text-[10px] font-mono border ${tagBadge.style}`}>
                             {tagBadge.emoji} #{t}
                           </span>

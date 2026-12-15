@@ -20,6 +20,28 @@ fun MainComposeScreen(
     var activeMode by remember { mutableStateOf("WORK") }
     var viewLayout by remember { mutableStateOf("Grid") }
     var syncStatus by remember { mutableStateOf("Synced") }
+    var currentSubScreen by remember { mutableStateOf<String?>(null) }
+    var selectedTargetAction by remember { mutableStateOf<String?>(null) }
+
+    when (currentSubScreen) {
+        "BROADCAST_XRAY" -> {
+            net.artkitty.telemeowtrics.ui.BroadcastXRayScreen(
+                onBack = { currentSubScreen = null },
+                onNavigateToBetterIfs = { item ->
+                    selectedTargetAction = item.action
+                    currentSubScreen = "BETTER_IFS"
+                }
+            )
+            return
+        }
+        "BETTER_IFS" -> {
+            net.artkitty.telemeowtrics.ui.BetterIfsScreen(
+                onBack = { currentSubScreen = null },
+                initialTargetAction = selectedTargetAction
+            )
+            return
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -77,6 +99,49 @@ fun MainComposeScreen(
                     ) {
                         Text(layout, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                     }
+                }
+            }
+        }
+
+        // Telemeowtrics Privacy & Leak Radar Panel
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF150A24), RoundedCornerShape(14.dp))
+                .border(1.dp, Color(0xFF8B5CF6).copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                .padding(14.dp)
+        ) {
+            Text(
+                text = "📡 Telemeowtrics Privacy Radar",
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+            )
+            Text(
+                text = "Pee Chart Privacy Scale & Better-If Interceptors",
+                color = Color(0xFFC4B5FD),
+                fontSize = 11.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { currentSubScreen = "BROADCAST_XRAY" },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8B5CF6))
+                ) {
+                    Text("Broadcast X-Ray", fontSize = 11.sp, color = Color.White)
+                }
+                Button(
+                    onClick = { currentSubScreen = "BETTER_IFS" },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF28235C))
+                ) {
+                    Text("Better-Ifs Picker", fontSize = 11.sp, color = Color.White)
                 }
             }
         }

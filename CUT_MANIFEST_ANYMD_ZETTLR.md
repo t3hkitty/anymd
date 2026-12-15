@@ -1,7 +1,7 @@
 # Cut Manifest: AnyMD & Zettlr FOSS Integration
 
 ## License Notice & Attribution
-- **Project:** AnyMD / AnyMDDB Sovereign Markdown & Zettelkasten Workspace
+- **Project:** AnyMD / AnyMDDB local-first Markdown & Zettelkasten Workspace
 - **Upstream Source Integration:** Zettlr (GPL-3.0 License)
 - **Attribution:** Parts of the markdown parsing, frontmatter extraction, and Zettelkasten link resolution patterns are adapted from the open-source Zettlr repository under the terms of the GNU General Public License v3.0 (GPL-3.0).
 

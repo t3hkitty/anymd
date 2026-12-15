@@ -1027,7 +1027,7 @@ date_cataloged: "${new Date().toISOString()}"
                   <span>v3.8.1 MBB</span>
                 </span>
               </h1>
-              <p className="text-[11px] text-slate-400 font-mono font-medium">sovereign markdown workspace &amp; MBB engine</p>
+              <p className="text-[11px] text-slate-400 font-mono font-medium">local-first markdown workspace &amp; MBB engine</p>
             </div>
           </div>
 

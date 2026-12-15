@@ -1,7 +1,7 @@
 {
-  "name": "anymd — sovereign markdown workspace & MBB engine",
+  "name": "anymd — local-first markdown workspace & MBB engine",
   "short_name": "anymd",
-  "description": "Local-first sovereign markdown workspace, MBB telemetry engine, and media library.",
+  "description": "Local-first local-first markdown workspace, MBB telemetry engine, and media library.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

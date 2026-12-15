@@ -35,7 +35,7 @@ export const BookcaseIcon: React.FC<BookcaseIconProps> = ({ className = 'w-6 h-6
         </radialGradient>
       </defs>
 
-      {/* Background Magical Ambient Aura */}
+      {/* Background Magical Ambient obsidian-violet */}
       <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#shelfGlow)" />
 
       {/* Main Ornate Grand Bookcase Frame */}

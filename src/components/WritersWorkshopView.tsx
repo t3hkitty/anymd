@@ -31,7 +31,7 @@ export const WritersWorkshopView: React.FC = () => {
     },
     {
       id: 'e2',
-      name: 'Neko Sovereign AI',
+      name: 'Neko local-first AI',
       role: 'Deuteragonist',
       pinned: true,
       description: 'Autonomous co-pilot operating inside port 3050 webhook proxy.',

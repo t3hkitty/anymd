@@ -21,7 +21,15 @@ export interface ShareActionHandler {
   execute: (entry: ResonanceEntry, bookTitle: string) => Promise<boolean>;
 }
 
-export type YamlMetadataMap = Record<string, string | number | boolean | string[]>;
+export type YamlMetadataValue =
+  | string
+  | number
+  | boolean
+  | null
+  | YamlMetadataValue[]
+  | { [key: string]: YamlMetadataValue };
+
+export type YamlMetadataMap = Record<string, YamlMetadataValue>;
 
 export interface BulkEditOperation {
   targetBookIds: string[];
