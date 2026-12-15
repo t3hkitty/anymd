@@ -4,6 +4,13 @@ import {
   saveServerEndpointUrl,
   probeServerEndpoint,
 } from '../security/serverConfig';
+import { CleanSlateOnboardingModal } from './CleanSlateOnboardingModal';
+import { TestingMenuDrawer } from '../testing/TestingMenuDrawer';
+import {
+  loadTestingMode,
+  saveTestingMode,
+  loadOnboardingDontShow,
+} from '../testing/localCacheScaleEngine';
 import confetti from 'canvas-confetti';
 import { 
   Database, Edit3, Users, Activity, PieChart, Layers, 
@@ -159,9 +166,15 @@ export const VaultWorkspaceLayout: React.FC = () => {
     return [];
   });
   const [isLiveVaultMode, setIsLiveVaultMode] = useState<boolean>(true);
+  const [testingMode, setTestingMode] = useState<boolean>(() => loadTestingMode());
+  const [isTestingMenuOpen, setIsTestingMenuOpen] = useState<boolean>(false);
+  const [isCleanSlateOpen, setIsCleanSlateOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return !loadTestingMode() && !loadOnboardingDontShow();
+  });
   const [showPagesSplash, setShowPagesSplash] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    return window.location.hostname.endsWith('.github.io');
+    return !loadTestingMode() && window.location.hostname.endsWith('.github.io');
   });
   const [pagesLinkedServer, setPagesLinkedServer] = useState<string | null>(null);
 
@@ -196,12 +209,15 @@ export const VaultWorkspaceLayout: React.FC = () => {
     window.addEventListener('anymd:open-settings', openSettings);
     window.addEventListener('anymd:open-vault-config', openSettings);
     window.addEventListener('anymd:open-diagnostics', openSettings);
+    const openTestingLab = () => setIsTestingMenuOpen(true);
+    window.addEventListener('anymd:open-testing-lab', openTestingLab);
     window.addEventListener('anymd:files-loaded', onFilesLoaded);
     return () => {
       window.removeEventListener('anymd:open-onboarding', openOnboarding);
       window.removeEventListener('anymd:open-settings', openSettings);
       window.removeEventListener('anymd:open-vault-config', openSettings);
       window.removeEventListener('anymd:open-diagnostics', openSettings);
+      window.removeEventListener('anymd:open-testing-lab', openTestingLab);
       window.removeEventListener('anymd:files-loaded', onFilesLoaded);
     };
   }, []);
@@ -965,6 +981,53 @@ export const VaultWorkspaceLayout: React.FC = () => {
   if (isLiveVaultMode) {
     return (
       <>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-[#0d0b14] px-4 py-1.5 text-[11px]">
+          <div className="flex items-center gap-2">
+            {testingMode && (
+              <span className="rounded border border-amber-500/50 bg-amber-950/40 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                TESTING MODE • POPUPS SUPPRESSED
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsTestingMenuOpen(true)}
+              className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+            >
+              Testing Lab
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsCleanSlateOpen(true)}
+              className="rounded border border-neutral-700 bg-[#151221] px-2.5 py-0.5 text-[11px] text-slate-300 hover:border-[#8B5CF6]/50"
+            >
+              Clean Slate
+            </button>
+          </div>
+        </div>
+        <CleanSlateOnboardingModal
+          isOpen={isCleanSlateOpen}
+          hasExistingLocalData={liveVaultFiles.length > 0}
+          onClose={() => setIsCleanSlateOpen(false)}
+          onCleanSlateComplete={() => {
+            setLiveVaultFiles([]);
+            setIsCleanSlateOpen(false);
+          }}
+        />
+        <TestingMenuDrawer
+          isOpen={isTestingMenuOpen}
+          onClose={() => setIsTestingMenuOpen(false)}
+          testingMode={testingMode}
+          onToggleTestingMode={(enabled) => {
+            setTestingMode(enabled);
+            saveTestingMode(enabled);
+            if (enabled) {
+              setShowPagesSplash(false);
+              setIsCleanSlateOpen(false);
+            }
+          }}
+        />
         {showPagesSplash && (
           <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
             <div className="mx-auto max-w-6xl space-y-2.5">
@@ -1931,6 +1994,53 @@ export const VaultWorkspaceLayout: React.FC = () => {
                         if (isLiveVaultMode) {
     return (
       <>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-[#0d0b14] px-4 py-1.5 text-[11px]">
+          <div className="flex items-center gap-2">
+            {testingMode && (
+              <span className="rounded border border-amber-500/50 bg-amber-950/40 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                TESTING MODE • POPUPS SUPPRESSED
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsTestingMenuOpen(true)}
+              className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+            >
+              Testing Lab
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsCleanSlateOpen(true)}
+              className="rounded border border-neutral-700 bg-[#151221] px-2.5 py-0.5 text-[11px] text-slate-300 hover:border-[#8B5CF6]/50"
+            >
+              Clean Slate
+            </button>
+          </div>
+        </div>
+        <CleanSlateOnboardingModal
+          isOpen={isCleanSlateOpen}
+          hasExistingLocalData={liveVaultFiles.length > 0}
+          onClose={() => setIsCleanSlateOpen(false)}
+          onCleanSlateComplete={() => {
+            setLiveVaultFiles([]);
+            setIsCleanSlateOpen(false);
+          }}
+        />
+        <TestingMenuDrawer
+          isOpen={isTestingMenuOpen}
+          onClose={() => setIsTestingMenuOpen(false)}
+          testingMode={testingMode}
+          onToggleTestingMode={(enabled) => {
+            setTestingMode(enabled);
+            saveTestingMode(enabled);
+            if (enabled) {
+              setShowPagesSplash(false);
+              setIsCleanSlateOpen(false);
+            }
+          }}
+        />
         {showPagesSplash && (
           <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
             <div className="mx-auto max-w-6xl space-y-2.5">
@@ -2518,6 +2628,53 @@ export const VaultWorkspaceLayout: React.FC = () => {
                       if (isLiveVaultMode) {
     return (
       <>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-[#0d0b14] px-4 py-1.5 text-[11px]">
+          <div className="flex items-center gap-2">
+            {testingMode && (
+              <span className="rounded border border-amber-500/50 bg-amber-950/40 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                TESTING MODE • POPUPS SUPPRESSED
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsTestingMenuOpen(true)}
+              className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+            >
+              Testing Lab
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsCleanSlateOpen(true)}
+              className="rounded border border-neutral-700 bg-[#151221] px-2.5 py-0.5 text-[11px] text-slate-300 hover:border-[#8B5CF6]/50"
+            >
+              Clean Slate
+            </button>
+          </div>
+        </div>
+        <CleanSlateOnboardingModal
+          isOpen={isCleanSlateOpen}
+          hasExistingLocalData={liveVaultFiles.length > 0}
+          onClose={() => setIsCleanSlateOpen(false)}
+          onCleanSlateComplete={() => {
+            setLiveVaultFiles([]);
+            setIsCleanSlateOpen(false);
+          }}
+        />
+        <TestingMenuDrawer
+          isOpen={isTestingMenuOpen}
+          onClose={() => setIsTestingMenuOpen(false)}
+          testingMode={testingMode}
+          onToggleTestingMode={(enabled) => {
+            setTestingMode(enabled);
+            saveTestingMode(enabled);
+            if (enabled) {
+              setShowPagesSplash(false);
+              setIsCleanSlateOpen(false);
+            }
+          }}
+        />
         {showPagesSplash && (
           <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
             <div className="mx-auto max-w-6xl space-y-2.5">
@@ -2965,6 +3122,53 @@ export const VaultWorkspaceLayout: React.FC = () => {
         if (isLiveVaultMode) {
     return (
       <>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-[#0d0b14] px-4 py-1.5 text-[11px]">
+          <div className="flex items-center gap-2">
+            {testingMode && (
+              <span className="rounded border border-amber-500/50 bg-amber-950/40 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                TESTING MODE • POPUPS SUPPRESSED
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsTestingMenuOpen(true)}
+              className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+            >
+              Testing Lab
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsCleanSlateOpen(true)}
+              className="rounded border border-neutral-700 bg-[#151221] px-2.5 py-0.5 text-[11px] text-slate-300 hover:border-[#8B5CF6]/50"
+            >
+              Clean Slate
+            </button>
+          </div>
+        </div>
+        <CleanSlateOnboardingModal
+          isOpen={isCleanSlateOpen}
+          hasExistingLocalData={liveVaultFiles.length > 0}
+          onClose={() => setIsCleanSlateOpen(false)}
+          onCleanSlateComplete={() => {
+            setLiveVaultFiles([]);
+            setIsCleanSlateOpen(false);
+          }}
+        />
+        <TestingMenuDrawer
+          isOpen={isTestingMenuOpen}
+          onClose={() => setIsTestingMenuOpen(false)}
+          testingMode={testingMode}
+          onToggleTestingMode={(enabled) => {
+            setTestingMode(enabled);
+            saveTestingMode(enabled);
+            if (enabled) {
+              setShowPagesSplash(false);
+              setIsCleanSlateOpen(false);
+            }
+          }}
+        />
         {showPagesSplash && (
           <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
             <div className="mx-auto max-w-6xl space-y-2.5">
@@ -3125,6 +3329,53 @@ export const VaultWorkspaceLayout: React.FC = () => {
                         if (isLiveVaultMode) {
     return (
       <>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-[#0d0b14] px-4 py-1.5 text-[11px]">
+          <div className="flex items-center gap-2">
+            {testingMode && (
+              <span className="rounded border border-amber-500/50 bg-amber-950/40 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                TESTING MODE • POPUPS SUPPRESSED
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsTestingMenuOpen(true)}
+              className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+            >
+              Testing Lab
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsCleanSlateOpen(true)}
+              className="rounded border border-neutral-700 bg-[#151221] px-2.5 py-0.5 text-[11px] text-slate-300 hover:border-[#8B5CF6]/50"
+            >
+              Clean Slate
+            </button>
+          </div>
+        </div>
+        <CleanSlateOnboardingModal
+          isOpen={isCleanSlateOpen}
+          hasExistingLocalData={liveVaultFiles.length > 0}
+          onClose={() => setIsCleanSlateOpen(false)}
+          onCleanSlateComplete={() => {
+            setLiveVaultFiles([]);
+            setIsCleanSlateOpen(false);
+          }}
+        />
+        <TestingMenuDrawer
+          isOpen={isTestingMenuOpen}
+          onClose={() => setIsTestingMenuOpen(false)}
+          testingMode={testingMode}
+          onToggleTestingMode={(enabled) => {
+            setTestingMode(enabled);
+            saveTestingMode(enabled);
+            if (enabled) {
+              setShowPagesSplash(false);
+              setIsCleanSlateOpen(false);
+            }
+          }}
+        />
         {showPagesSplash && (
           <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
             <div className="mx-auto max-w-6xl space-y-2.5">
@@ -3272,6 +3523,53 @@ export const VaultWorkspaceLayout: React.FC = () => {
                         if (isLiveVaultMode) {
     return (
       <>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-[#0d0b14] px-4 py-1.5 text-[11px]">
+          <div className="flex items-center gap-2">
+            {testingMode && (
+              <span className="rounded border border-amber-500/50 bg-amber-950/40 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                TESTING MODE • POPUPS SUPPRESSED
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsTestingMenuOpen(true)}
+              className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+            >
+              Testing Lab
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsCleanSlateOpen(true)}
+              className="rounded border border-neutral-700 bg-[#151221] px-2.5 py-0.5 text-[11px] text-slate-300 hover:border-[#8B5CF6]/50"
+            >
+              Clean Slate
+            </button>
+          </div>
+        </div>
+        <CleanSlateOnboardingModal
+          isOpen={isCleanSlateOpen}
+          hasExistingLocalData={liveVaultFiles.length > 0}
+          onClose={() => setIsCleanSlateOpen(false)}
+          onCleanSlateComplete={() => {
+            setLiveVaultFiles([]);
+            setIsCleanSlateOpen(false);
+          }}
+        />
+        <TestingMenuDrawer
+          isOpen={isTestingMenuOpen}
+          onClose={() => setIsTestingMenuOpen(false)}
+          testingMode={testingMode}
+          onToggleTestingMode={(enabled) => {
+            setTestingMode(enabled);
+            saveTestingMode(enabled);
+            if (enabled) {
+              setShowPagesSplash(false);
+              setIsCleanSlateOpen(false);
+            }
+          }}
+        />
         {showPagesSplash && (
           <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
             <div className="mx-auto max-w-6xl space-y-2.5">

@@ -2374,3 +2374,8 @@
 ## 20261215-1113 (Pacific Time) — Per-WebDAV `accepts_http_requests` & Acknowledged `rclone.conf` Import
 - Created `src/security/webdavRcloneStore.ts`: INI `rclone.conf` parser (`type = webdav`), mandatory security disclosure acknowledgement gate before import, WebCrypto AES-GCM credential encryption at rest (`anymd_webdav_remotes_enc_v1`), `Purge Imported Remotes`, per-remote `accepts_http_requests` (default `false`), and `probeWebdavHeadlessHttp` (`OPTIONS` / `PROPFIND` with CORS-blocked guidance).
 - Wired **WebDAV & rclone.conf Secure Import (Headless HTTP)** in `src/settings/SettingsDrawer.tsx` and added unit tests in `tests/milestone8.unit.test.ts` (`57/57` passing).
+
+## 20261215-1132 (Pacific Time) — Clean-Slate Onboarding, LAN Testing Bundle, Sharded Local Cache & Testing Mode
+- Added `src/components/CleanSlateOnboardingModal.tsx`: launch-on-refresh when `onboarding_dont_show_again !== true` and `testing_mode !== true`, `Skip (Keep Existing Local Data)`, `Don't show again`, `Export All Data (.zip)`, `Import Data / LAN Testing Bundle (.zip)`, and `Clean the Slate (Wipe All Local Data & Re-Initialize)`.
+- Added `src/testing/lanTestingBundle.ts`: deterministic `anymd-lan-testing-bundle.zip` generator/importer (`server.yaml` + `db-tp-roll`, `db-chronoshrimp`, `db-yield-calculator`, `db-duct-tape-governance`, `db-redaction-alerts`).
+- Added `src/testing/localCacheScaleEngine.ts` & `src/testing/TestingMenuDrawer.tsx`: mandatory local cache folder gate, extension-scoped `10k` / `1M` / `1B` / `1T` sharded DB generator with progress + Abort, faster-than-human stress runner, and `testing_mode` popup suppressor.

@@ -93,6 +93,18 @@ import {
   loadStoredWebdavRemotes,
 } from '../src/security/webdavRcloneStore';
 import {
+  buildLanTestingBundleZip,
+  importZipBackupOrLanBundle,
+} from '../src/testing/lanTestingBundle';
+import {
+  generateShardedLocalCacheDb,
+  runFasterThanHumanStressTest,
+  saveTestingMode,
+  loadTestingMode,
+  saveOnboardingDontShow,
+  loadOnboardingDontShow,
+} from '../src/testing/localCacheScaleEngine';
+import {
   compileVolumeSidecarBucket,
   serializeSidecarBucket,
   InMemoryBucketRegistry,
@@ -1464,5 +1476,42 @@ pass = super-secret-pass
 
     purgeStoredWebdavRemotes();
     expect(loadStoredWebdavRemotes()).toEqual([]);
+  });
+
+  it('builds/imports LAN Testing Bundle ZIP, enforces local cache gate for 1T sharded DB, runs stress test, and persists testing_mode', async () => {
+    const zipBytes = await buildLanTestingBundleZip({ host: '127.0.0.1', port: 4173 });
+    const imported = await importZipBackupOrLanBundle(zipBytes);
+    expect(imported.ok).toBe(true);
+    expect(imported.kind).toBe('lan-testing-bundle');
+    expect(imported.databases).toContain('db-tp-roll');
+    expect(imported.databases).toContain('db-chronoshrimp');
+    expect(imported.databases).toContain('db-redaction-alerts');
+
+    const blocked = await generateShardedLocalCacheDb({
+      cacheFolderPath: '',
+      target: 'all',
+      scale: '1t',
+    });
+    expect(blocked.ok).toBe(false);
+
+    const trillion = await generateShardedLocalCacheDb({
+      cacheFolderPath: 'M:\\meow-vault\\anymd-test-cache',
+      target: 'all',
+      scale: '1t',
+    });
+    expect(trillion.ok).toBe(true);
+    expect(trillion.shardCount).toBe(128);
+    expect(trillion.virtualRecordCount).toBe(1_000_000_000_000);
+    expect(trillion.manifestYaml).toContain('scale_preset: "1t"');
+
+    const stress = runFasterThanHumanStressTest({ burstCount: 250 });
+    expect(stress.opsCount).toBe(250);
+    expect(stress.yamlRoundTripPassed).toBe(true);
+    expect(stress.redactionZeroLeakPassed).toBe(true);
+
+    saveTestingMode(true);
+    expect(loadTestingMode()).toBe(true);
+    saveOnboardingDontShow(true);
+    expect(loadOnboardingDontShow()).toBe(true);
   });
 });

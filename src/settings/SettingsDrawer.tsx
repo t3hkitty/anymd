@@ -79,6 +79,7 @@ import {
   type ParsedRcloneWebdavRemote,
   type StoredWebdavRemote,
 } from '../security/webdavRcloneStore';
+import { loadTestingMode, saveTestingMode } from '../testing/localCacheScaleEngine';
 
 const REPOS_STORAGE_KEY = 'lc_md_plugin_repos_v3';
 const DEFAULT_REPOS = [
@@ -232,6 +233,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   );
   const [webdavImportStatus, setWebdavImportStatus] = useState<string>('');
   const [webdavProbeStatus, setWebdavProbeStatus] = useState<Record<string, string>>({});
+  const [testingMode, setTestingMode] = useState<boolean>(() => loadTestingMode());
   const diagnosticsSectionRef = React.useRef<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
@@ -1170,6 +1172,27 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   </div>
                 </div>
                 <div ref={diagnosticsSectionRef} id="diagnostics" className="pt-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-950/20 p-2 text-[10px]">
+                    <label className="flex cursor-pointer items-center gap-2 text-amber-200">
+                      <input
+                        type="checkbox"
+                        checked={testingMode}
+                        onChange={(e) => {
+                          setTestingMode(e.target.checked);
+                          saveTestingMode(e.target.checked);
+                        }}
+                        className="accent-[#8B5CF6]"
+                      />
+                      <span className="font-semibold">Testing Mode (Suppress Popups)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent('anymd:open-testing-lab'))}
+                      className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2 py-0.5 font-semibold text-[#C4B5FD]"
+                    >
+                      Open Testing Lab
+                    </button>
+                  </div>
                   <div className="text-[11px] font-semibold text-[#C4B5FD]">
                     Local Sandbox (Zero-Cloud) &amp; Onboarding Reset
                   </div>
