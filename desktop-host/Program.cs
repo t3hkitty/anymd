@@ -124,6 +124,110 @@ namespace AnymdHost
             }
         }
 
+        private static void OpenUrlInDefaultBrowser(string url)
+        {
+            try
+            {
+                string progId = null;
+                using (var ucKey = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice", false))
+                {
+                    if (ucKey != null) progId = ucKey.GetValue("ProgId") as string;
+                }
+                if (!string.IsNullOrEmpty(progId))
+                {
+                    using (var cmdKey = Registry.ClassesRoot.OpenSubKey(progId + @"\shell\open\command", false))
+                    {
+                        string cmd = cmdKey != null ? cmdKey.GetValue(null) as string : null;
+                        if (!string.IsNullOrEmpty(cmd))
+                        {
+                            string exe = null;
+                            string args = null;
+                            if (cmd.StartsWith("\""))
+                            {
+                                int endQuote = cmd.IndexOf('"', 1);
+                                if (endQuote > 1)
+                                {
+                                    exe = cmd.Substring(1, endQuote - 1);
+                                    args = cmd.Substring(endQuote + 1).Trim();
+                                }
+                            }
+                            else
+                            {
+                                int spaceIdx = cmd.IndexOf(' ');
+                                if (spaceIdx > 0)
+                                {
+                                    exe = cmd.Substring(0, spaceIdx);
+                                    args = cmd.Substring(spaceIdx + 1).Trim();
+                                }
+                                else
+                                {
+                                    exe = cmd;
+                                    args = "";
+                                }
+                            }
+                            if (!string.IsNullOrEmpty(exe))
+                            {
+                                string finalArgs = args.Contains("%1")
+                                    ? args.Replace("%1", url)
+                                    : (string.IsNullOrEmpty(args) ? "\"" + url + "\"" : args + " \"" + url + "\"");
+                                Process.Start(new ProcessStartInfo(exe, finalArgs) { UseShellExecute = false });
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch { }
+        }
+
+        private static void ReadLocalServerSettings(out bool alwaysOpenGithub, out string githubPagesUrl)
+        {
+            alwaysOpenGithub = true;
+            githubPagesUrl = "https://t3hkitty.github.io/anymd/";
+            string[] candidates = new string[]
+            {
+                Path.Combine(Directory.GetCurrentDirectory(), ".anymd", "server.yaml"),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".anymd", "server.yaml")
+            };
+            foreach (string path in candidates)
+            {
+                if (!File.Exists(path)) continue;
+                try
+                {
+                    foreach (string rawLine in File.ReadAllLines(path))
+                    {
+                        string line = rawLine.Trim();
+                        if (line.StartsWith("always_open_github:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string val = line.Substring("always_open_github:".Length).Trim().Trim('"', '\'');
+                            bool parsed;
+                            if (bool.TryParse(val, out parsed)) alwaysOpenGithub = parsed;
+                        }
+                        else if (line.StartsWith("github_pages_url:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string val = line.Substring("github_pages_url:".Length).Trim().Trim('"', '\'');
+                            if (val.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                                val.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                            {
+                                githubPagesUrl = val.EndsWith("/") ? val : val + "/";
+                            }
+                        }
+                    }
+                    break;
+                }
+                catch { }
+            }
+        }
+
+        private static string BuildGithubLaunchUrl(string pagesUrl, string localServerUrl)
+        {
+            string basePages = string.IsNullOrEmpty(pagesUrl) ? "https://t3hkitty.github.io/anymd/" : pagesUrl;
+            string sep = basePages.Contains("?") ? "&" : "?";
+            return basePages + sep + "server=" + Uri.EscapeDataString(localServerUrl);
+        }
+
         private static bool IsStartupEnabled()
         {
             try
@@ -304,9 +408,13 @@ namespace AnymdHost
             ManualResetEventSlim stopEvent,
             EventWaitHandle restoreEvent)
         {
+            bool alwaysOpenGithub;
+            string githubPagesUrl;
+            ReadLocalServerSettings(out alwaysOpenGithub, out githubPagesUrl);
+
             Icon appIcon = CreatePurpleIcon();
             Form splash = null;
-            if (!startMinimized)
+            if (!startMinimized && !alwaysOpenGithub)
             {
                 splash = new Form();
                 splash.FormBorderStyle = FormBorderStyle.None;
@@ -404,10 +512,12 @@ namespace AnymdHost
             openItem.Click += (s, e) => restoreWindow();
 
             var openBrowserItem = new ToolStripMenuItem("Open in Browser");
-            openBrowserItem.Click += (s, e) =>
+            openBrowserItem.Click += (s, e) => OpenUrlInDefaultBrowser(baseUrl);
+
+            var openGithubItem = new ToolStripMenuItem("Open from GitHub");
+            openGithubItem.Click += (s, e) =>
             {
-                try { Process.Start(new ProcessStartInfo(baseUrl) { UseShellExecute = true }); }
-                catch { }
+                OpenUrlInDefaultBrowser(BuildGithubLaunchUrl(githubPagesUrl, displayUrl));
             };
 
             var logsItem = new ToolStripMenuItem("Logs");
@@ -418,7 +528,7 @@ namespace AnymdHost
                 {
                     if (webView.CoreWebView2 != null)
                     {
-                        webView.CoreWebView2.Navigate(baseUrl + "#diagnostics");
+                        webView.CoreWebView2.ExecuteScriptAsync("window.location.hash='#diagnostics'; window.dispatchEvent(new CustomEvent('anymd:open-diagnostics'));");
                     }
                 }
                 catch { }
@@ -442,6 +552,7 @@ namespace AnymdHost
 
             menu.Items.Add(openItem);
             menu.Items.Add(openBrowserItem);
+            menu.Items.Add(openGithubItem);
             menu.Items.Add(logsItem);
             menu.Items.Add(startupItem);
             menu.Items.Add(new ToolStripSeparator());
@@ -494,6 +605,12 @@ namespace AnymdHost
             if (startMinimized)
             {
                 if (splash != null) { splash.Close(); splash.Dispose(); }
+                Application.Run();
+            }
+            else if (alwaysOpenGithub)
+            {
+                if (splash != null) { splash.Close(); splash.Dispose(); }
+                OpenUrlInDefaultBrowser(BuildGithubLaunchUrl(githubPagesUrl, displayUrl));
                 Application.Run();
             }
             else

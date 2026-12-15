@@ -2365,3 +2365,8 @@
 - Replaced console launcher with `desktop-host/AnyMdHost.csproj` + `desktop-host/Program.cs` (`WinExe`, `PE_Subsystem=2`): borderless purple loading splash -> native `WebView2` window (`1280x840`), `NotifyIcon` tray menu (`Open UI`, `Open in Browser`, `Logs`, `Run at Startup`, `Exit`), single-instance `Mutex`, and `--server` `Ctrl+Q` detach / `Ctrl+C` stop banner.
 - Added `Server Endpoint URL` (`server_url`), `Test Connection` (`/api/health`), `static-offline` fallback, and safe CORS origin support (`127.0.0.1`, `localhost`, `https://*.github.io`) in `src/security/serverConfig.ts`, `src/settings/SettingsDrawer.tsx`, and `desktop-host/Program.cs`.
 - Built `release/anyMD-win-x64.exe` (`406016` bytes, `PE_Subsystem=2`) and verified GUI launch (`BrowsersDelta=0`) + `--server` CORS (`HTTP 200`, `ACAO=https://t3hkitty.github.io`).
+
+## 20261215-1109 (Pacific Time) — Always Open in GitHub & Fork-Ready Pages URL
+- Added `always_open_github` (default `true`) and configurable `github_pages_url` (default `https://t3hkitty.github.io/anymd/`, fork-ready for any `*.github.io` URL) to `src/security/serverConfig.ts` and `src/settings/SettingsDrawer.tsx`.
+- Updated `desktop-host/Program.cs` (`WinExe`, `PE_Subsystem=2`) to read `.anymd/server.yaml`, launch `<github_pages_url>?server=<encodedLocalUrl>` via `OpenUrlInDefaultBrowser` (`UserChoice` `ProgId`) when `always_open_github` is enabled, and keep `NotifyIcon` tray actions (`Open UI`, `Open in Browser`, `Open from GitHub`, `Logs`, `Run at Startup`, `Exit`) responsive.
+- Added `?server=` auto-link, GitHub Pages pairing splash (`FREE` badges), and `Local Sandbox (Zero-Cloud)` graduate/full-wipe controls.

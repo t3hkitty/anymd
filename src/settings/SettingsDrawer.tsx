@@ -49,6 +49,7 @@ import {
   saveServerEndpointUrl,
   isValidServerUrl,
   probeServerEndpoint,
+  DEFAULT_GITHUB_PAGES_URL,
   type ServerNetworkConfig,
   type NetworkInterfaceInfo,
 } from '../security/serverConfig';
@@ -63,6 +64,11 @@ import {
   VaultIndexingStatusBadge,
   resolveIndexingStatus,
 } from '../components/VaultIndexingStatusBadge';
+import {
+  SANDBOX_DEMO_RECORDS,
+  graduateSandboxPurgeDemoOnly,
+  fullWipeForReOnboarding,
+} from '../plugins/sandboxVaultPlugin';
 
 const REPOS_STORAGE_KEY = 'lc_md_plugin_repos_v3';
 const DEFAULT_REPOS = [
@@ -205,6 +211,19 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const [serverConfig, setServerConfig] = useState<ServerNetworkConfig>(() => loadServerConfig());
   const [serverEndpointUrl, setServerEndpointUrl] = useState<string>(() => loadServerEndpointUrl());
   const [serverEndpointStatus, setServerEndpointStatus] = useState<string>('');
+  const [confirmFullWipe, setConfirmFullWipe] = useState<boolean>(false);
+  const [sandboxStatusMsg, setSandboxStatusMsg] = useState<string>('');
+  const diagnosticsSectionRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    const onOpenDiagnostics = () => {
+      setTimeout(() => {
+        diagnosticsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 50);
+    };
+    window.addEventListener('anymd:open-diagnostics', onOpenDiagnostics);
+    return () => window.removeEventListener('anymd:open-diagnostics', onOpenDiagnostics);
+  }, []);
   const [detectedNics, setDetectedNics] = useState<NetworkInterfaceInfo[]>([
     { name: 'Loopback', address: '127.0.0.1', isLoopback: true, isPrivate: true, isPublic: false },
   ]);
@@ -1131,6 +1150,58 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     </button>
                   </div>
                 </div>
+                <div ref={diagnosticsSectionRef} id="diagnostics" className="pt-1 space-y-1.5">
+                  <div className="text-[11px] font-semibold text-[#C4B5FD]">
+                    Local Sandbox (Zero-Cloud) &amp; Onboarding Reset
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = graduateSandboxPurgeDemoOnly(SANDBOX_DEMO_RECORDS);
+                        setSandboxStatusMsg(`Graduated sandbox: purged ${res.purgedCount} demo record(s), kept user records ✓`);
+                      }}
+                      className="rounded border border-emerald-500/50 bg-emerald-950/30 px-2 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-950/50"
+                    >
+                      Graduate Sandbox (Purge Testing Data Only)
+                    </button>
+                    {!confirmFullWipe ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmFullWipe(true)}
+                        className="rounded border border-rose-500/50 bg-rose-950/30 px-2 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-950/50"
+                      >
+                        Re-Run Onboarding (Full Wipe)
+                      </button>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-1.5 rounded border border-rose-500/60 bg-rose-950/50 p-1.5 text-[10px] text-rose-200">
+                        <span>DESTRUCTIVE: Clears all local sandbox &amp; onboarding state. Continue?</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            fullWipeForReOnboarding();
+                            setConfirmFullWipe(false);
+                            setSandboxStatusMsg('Full wipe complete — reopening onboarding ✓');
+                            window.dispatchEvent(new CustomEvent('anymd:open-onboarding'));
+                          }}
+                          className="rounded bg-rose-600 px-2 py-0.5 font-semibold text-white hover:bg-rose-500"
+                        >
+                          Confirm Full Wipe
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmFullWipe(false)}
+                          className="rounded border border-neutral-600 px-2 py-0.5 text-slate-300"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {sandboxStatusMsg && (
+                    <div className="font-mono text-[10px] text-emerald-300">{sandboxStatusMsg}</div>
+                  )}
+                </div>
                 <label className="flex cursor-pointer items-center justify-between rounded border border-neutral-800 bg-[#0d0b14] px-2 py-1 text-[10px] text-slate-300">
                   <span>Micrologging (High-Verbosity Field Trace)</span>
                   <input
@@ -1262,6 +1333,44 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   )}
                 </div>
                 <div className="pt-2 space-y-1.5 border-t border-neutral-800/80">
+                  <label className="flex cursor-pointer items-center justify-between rounded border border-neutral-800 bg-[#0d0b14] px-2 py-1 text-[10px] text-slate-300">
+                    <span>Always Open in GitHub (always_open_github)</span>
+                    <input
+                      type="checkbox"
+                      checked={serverConfig.always_open_github ?? true}
+                      onChange={(e) =>
+                        setServerConfig({ ...serverConfig, always_open_github: e.target.checked })
+                      }
+                      className="accent-[#8B5CF6]"
+                    />
+                  </label>
+                  <div className="text-[11px] font-semibold text-[#C4B5FD]">
+                    GitHub Pages URL (Fork / Custom *.github.io)
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      aria-label="GitHub Pages URL"
+                      value={serverConfig.github_pages_url ?? DEFAULT_GITHUB_PAGES_URL}
+                      onChange={(e) =>
+                        setServerConfig({ ...serverConfig, github_pages_url: e.target.value })
+                      }
+                      placeholder={DEFAULT_GITHUB_PAGES_URL}
+                      className="flex-1 rounded border border-neutral-700 bg-[#0d0b14] px-2 py-1 font-mono text-[11px] text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setServerConfig({
+                          ...serverConfig,
+                          github_pages_url: DEFAULT_GITHUB_PAGES_URL,
+                        })
+                      }
+                      className="rounded border border-neutral-700 bg-[#0d0b14] px-2 py-1 text-[10px] text-slate-300 hover:border-[#8B5CF6]/50"
+                    >
+                      Reset Default
+                    </button>
+                  </div>
                   <div className="text-[11px] font-semibold text-[#C4B5FD]">
                     Server Endpoint URL (GitHub Pages &rarr; Local/LAN Server Link)
                   </div>

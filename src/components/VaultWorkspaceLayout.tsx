@@ -1,4 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import {
+  extractServerUrlFromQuery,
+  saveServerEndpointUrl,
+  probeServerEndpoint,
+} from '../security/serverConfig';
 import confetti from 'canvas-confetti';
 import { 
   Database, Edit3, Users, Activity, PieChart, Layers, 
@@ -154,6 +159,23 @@ export const VaultWorkspaceLayout: React.FC = () => {
     return [];
   });
   const [isLiveVaultMode, setIsLiveVaultMode] = useState<boolean>(true);
+  const [showPagesSplash, setShowPagesSplash] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.location.hostname.endsWith('.github.io');
+  });
+  const [pagesLinkedServer, setPagesLinkedServer] = useState<string | null>(null);
+
+  useEffect(() => {
+    const queryServer = extractServerUrlFromQuery(window.location.search);
+    if (queryServer) {
+      saveServerEndpointUrl(queryServer);
+      setPagesLinkedServer(queryServer);
+      void probeServerEndpoint(queryServer);
+    }
+    if (window.location.hash === '#diagnostics') {
+      setIsSettingsOpen(true);
+    }
+  }, []);
 
   useEffect(() => {
     const openOnboarding = () => setIsOnboardingOpen(true);
@@ -173,11 +195,13 @@ export const VaultWorkspaceLayout: React.FC = () => {
     window.addEventListener('anymd:open-onboarding', openOnboarding);
     window.addEventListener('anymd:open-settings', openSettings);
     window.addEventListener('anymd:open-vault-config', openSettings);
+    window.addEventListener('anymd:open-diagnostics', openSettings);
     window.addEventListener('anymd:files-loaded', onFilesLoaded);
     return () => {
       window.removeEventListener('anymd:open-onboarding', openOnboarding);
       window.removeEventListener('anymd:open-settings', openSettings);
       window.removeEventListener('anymd:open-vault-config', openSettings);
+      window.removeEventListener('anymd:open-diagnostics', openSettings);
       window.removeEventListener('anymd:files-loaded', onFilesLoaded);
     };
   }, []);
@@ -941,6 +965,55 @@ export const VaultWorkspaceLayout: React.FC = () => {
   if (isLiveVaultMode) {
     return (
       <>
+        {showPagesSplash && (
+          <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
+            <div className="mx-auto max-w-6xl space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-bold text-[#C4B5FD]">anyMD — GitHub Pages Workspace</span>
+                  {pagesLinkedServer && (
+                    <span className="ml-2 rounded border border-emerald-500/40 bg-emerald-950/40 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                      Linked: {pagesLinkedServer}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsSettingsOpen(true)}
+                    className="rounded bg-[#8B5CF6] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#7C3AED]"
+                  >
+                    Open Server Settings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPagesSplash(false)}
+                    className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-2.5 py-1 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+                  >
+                    Continue in Local Sandbox
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-[11px]">
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">Local-First Vaults</div>
+                  <div className="text-[10px] text-slate-400">Zero-SQL Markdown &amp; YAML sidecar storage with instant static-offline fallback.</div>
+                </div>
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">YAML Sidecars &amp; Extensions</div>
+                  <div className="text-[10px] text-slate-400">Modular Wave 1–3 micro-extensions with non-destructive diff-guard attribution.</div>
+                </div>
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">Local / LAN Server Pairing</div>
+                  <div className="text-[10px] text-slate-400">Pair with your local anyMD-win-x64.exe via ?server= or Settings &rarr; Server Endpoint URL.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
         <LiveVaultWorkspace
           files={liveVaultFiles}
           onOpenOnboarding={() => setIsOnboardingOpen(true)}
@@ -1858,6 +1931,55 @@ export const VaultWorkspaceLayout: React.FC = () => {
                         if (isLiveVaultMode) {
     return (
       <>
+        {showPagesSplash && (
+          <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
+            <div className="mx-auto max-w-6xl space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-bold text-[#C4B5FD]">anyMD — GitHub Pages Workspace</span>
+                  {pagesLinkedServer && (
+                    <span className="ml-2 rounded border border-emerald-500/40 bg-emerald-950/40 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                      Linked: {pagesLinkedServer}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsSettingsOpen(true)}
+                    className="rounded bg-[#8B5CF6] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#7C3AED]"
+                  >
+                    Open Server Settings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPagesSplash(false)}
+                    className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-2.5 py-1 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+                  >
+                    Continue in Local Sandbox
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-[11px]">
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">Local-First Vaults</div>
+                  <div className="text-[10px] text-slate-400">Zero-SQL Markdown &amp; YAML sidecar storage with instant static-offline fallback.</div>
+                </div>
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">YAML Sidecars &amp; Extensions</div>
+                  <div className="text-[10px] text-slate-400">Modular Wave 1–3 micro-extensions with non-destructive diff-guard attribution.</div>
+                </div>
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">Local / LAN Server Pairing</div>
+                  <div className="text-[10px] text-slate-400">Pair with your local anyMD-win-x64.exe via ?server= or Settings &rarr; Server Endpoint URL.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
         <LiveVaultWorkspace
           files={liveVaultFiles}
           onOpenOnboarding={() => setIsOnboardingOpen(true)}
@@ -2396,6 +2518,55 @@ export const VaultWorkspaceLayout: React.FC = () => {
                       if (isLiveVaultMode) {
     return (
       <>
+        {showPagesSplash && (
+          <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
+            <div className="mx-auto max-w-6xl space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-bold text-[#C4B5FD]">anyMD — GitHub Pages Workspace</span>
+                  {pagesLinkedServer && (
+                    <span className="ml-2 rounded border border-emerald-500/40 bg-emerald-950/40 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                      Linked: {pagesLinkedServer}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsSettingsOpen(true)}
+                    className="rounded bg-[#8B5CF6] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#7C3AED]"
+                  >
+                    Open Server Settings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPagesSplash(false)}
+                    className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-2.5 py-1 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+                  >
+                    Continue in Local Sandbox
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-[11px]">
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">Local-First Vaults</div>
+                  <div className="text-[10px] text-slate-400">Zero-SQL Markdown &amp; YAML sidecar storage with instant static-offline fallback.</div>
+                </div>
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">YAML Sidecars &amp; Extensions</div>
+                  <div className="text-[10px] text-slate-400">Modular Wave 1–3 micro-extensions with non-destructive diff-guard attribution.</div>
+                </div>
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">Local / LAN Server Pairing</div>
+                  <div className="text-[10px] text-slate-400">Pair with your local anyMD-win-x64.exe via ?server= or Settings &rarr; Server Endpoint URL.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
         <LiveVaultWorkspace
           files={liveVaultFiles}
           onOpenOnboarding={() => setIsOnboardingOpen(true)}
@@ -2794,6 +2965,55 @@ export const VaultWorkspaceLayout: React.FC = () => {
         if (isLiveVaultMode) {
     return (
       <>
+        {showPagesSplash && (
+          <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
+            <div className="mx-auto max-w-6xl space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-bold text-[#C4B5FD]">anyMD — GitHub Pages Workspace</span>
+                  {pagesLinkedServer && (
+                    <span className="ml-2 rounded border border-emerald-500/40 bg-emerald-950/40 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                      Linked: {pagesLinkedServer}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsSettingsOpen(true)}
+                    className="rounded bg-[#8B5CF6] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#7C3AED]"
+                  >
+                    Open Server Settings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPagesSplash(false)}
+                    className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-2.5 py-1 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+                  >
+                    Continue in Local Sandbox
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-[11px]">
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">Local-First Vaults</div>
+                  <div className="text-[10px] text-slate-400">Zero-SQL Markdown &amp; YAML sidecar storage with instant static-offline fallback.</div>
+                </div>
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">YAML Sidecars &amp; Extensions</div>
+                  <div className="text-[10px] text-slate-400">Modular Wave 1–3 micro-extensions with non-destructive diff-guard attribution.</div>
+                </div>
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">Local / LAN Server Pairing</div>
+                  <div className="text-[10px] text-slate-400">Pair with your local anyMD-win-x64.exe via ?server= or Settings &rarr; Server Endpoint URL.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
         <LiveVaultWorkspace
           files={liveVaultFiles}
           onOpenOnboarding={() => setIsOnboardingOpen(true)}
@@ -2905,6 +3125,55 @@ export const VaultWorkspaceLayout: React.FC = () => {
                         if (isLiveVaultMode) {
     return (
       <>
+        {showPagesSplash && (
+          <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
+            <div className="mx-auto max-w-6xl space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-bold text-[#C4B5FD]">anyMD — GitHub Pages Workspace</span>
+                  {pagesLinkedServer && (
+                    <span className="ml-2 rounded border border-emerald-500/40 bg-emerald-950/40 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                      Linked: {pagesLinkedServer}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsSettingsOpen(true)}
+                    className="rounded bg-[#8B5CF6] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#7C3AED]"
+                  >
+                    Open Server Settings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPagesSplash(false)}
+                    className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-2.5 py-1 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+                  >
+                    Continue in Local Sandbox
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-[11px]">
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">Local-First Vaults</div>
+                  <div className="text-[10px] text-slate-400">Zero-SQL Markdown &amp; YAML sidecar storage with instant static-offline fallback.</div>
+                </div>
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">YAML Sidecars &amp; Extensions</div>
+                  <div className="text-[10px] text-slate-400">Modular Wave 1–3 micro-extensions with non-destructive diff-guard attribution.</div>
+                </div>
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">Local / LAN Server Pairing</div>
+                  <div className="text-[10px] text-slate-400">Pair with your local anyMD-win-x64.exe via ?server= or Settings &rarr; Server Endpoint URL.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
         <LiveVaultWorkspace
           files={liveVaultFiles}
           onOpenOnboarding={() => setIsOnboardingOpen(true)}
@@ -3003,6 +3272,55 @@ export const VaultWorkspaceLayout: React.FC = () => {
                         if (isLiveVaultMode) {
     return (
       <>
+        {showPagesSplash && (
+          <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
+            <div className="mx-auto max-w-6xl space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-bold text-[#C4B5FD]">anyMD — GitHub Pages Workspace</span>
+                  {pagesLinkedServer && (
+                    <span className="ml-2 rounded border border-emerald-500/40 bg-emerald-950/40 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                      Linked: {pagesLinkedServer}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsSettingsOpen(true)}
+                    className="rounded bg-[#8B5CF6] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#7C3AED]"
+                  >
+                    Open Server Settings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPagesSplash(false)}
+                    className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-2.5 py-1 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+                  >
+                    Continue in Local Sandbox
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-[11px]">
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">Local-First Vaults</div>
+                  <div className="text-[10px] text-slate-400">Zero-SQL Markdown &amp; YAML sidecar storage with instant static-offline fallback.</div>
+                </div>
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">YAML Sidecars &amp; Extensions</div>
+                  <div className="text-[10px] text-slate-400">Modular Wave 1–3 micro-extensions with non-destructive diff-guard attribution.</div>
+                </div>
+                <div className="rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                  <div className="mb-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">FREE</div>
+                  <div className="font-semibold text-slate-200">Local / LAN Server Pairing</div>
+                  <div className="text-[10px] text-slate-400">Pair with your local anyMD-win-x64.exe via ?server= or Settings &rarr; Server Endpoint URL.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
         <LiveVaultWorkspace
           files={liveVaultFiles}
           onOpenOnboarding={() => setIsOnboardingOpen(true)}

@@ -73,7 +73,17 @@ import {
   isValidServerUrl,
   isAllowedCorsOrigin,
   probeServerEndpoint,
+  extractServerUrlFromQuery,
+  DEFAULT_GITHUB_PAGES_URL,
+  normalizeGithubPagesUrl,
+  isValidGithubPagesUrl,
+  buildGithubLaunchUrl,
 } from '../src/security/serverConfig';
+import {
+  SANDBOX_DEMO_RECORDS,
+  graduateSandboxPurgeDemoOnly,
+  fullWipeForReOnboarding,
+} from '../src/plugins/sandboxVaultPlugin';
 import {
   compileVolumeSidecarBucket,
   serializeSidecarBucket,
@@ -1319,7 +1329,19 @@ describe('Milestone 8 Unit Tests', () => {
   });
 
   it('validates server bind_address/port, triggers non-loopback warning, and round-trips server.yaml', () => {
-    expect(DEFAULT_SERVER_CONFIG).toEqual({ bind_address: '127.0.0.1', port: 4173 });
+    expect(DEFAULT_SERVER_CONFIG).toEqual({
+      bind_address: '127.0.0.1',
+      port: 4173,
+      always_open_github: true,
+      github_pages_url: DEFAULT_GITHUB_PAGES_URL,
+    });
+    expect(isValidGithubPagesUrl('https://myfork.github.io/anymd')).toBe(true);
+    expect(normalizeGithubPagesUrl('https://myfork.github.io/anymd')).toBe(
+      'https://myfork.github.io/anymd/'
+    );
+    expect(buildGithubLaunchUrl('https://myfork.github.io/anymd', 'http://127.0.0.1:4173')).toBe(
+      'https://myfork.github.io/anymd/?server=http%3A%2F%2F127.0.0.1%3A4173'
+    );
     expect(validateServerConfig(DEFAULT_SERVER_CONFIG)).toEqual({ ok: true, nonLoopbackWarning: false });
     expect(validateServerConfig({ bind_address: '0.0.0.0', port: 4173 })).toEqual({
       ok: true,
@@ -1373,5 +1395,21 @@ describe('Milestone 8 Unit Tests', () => {
     });
     expect(offlineProbe.connected).toBe(false);
     expect(offlineProbe.mode).toBe('static-offline');
+
+    expect(extractServerUrlFromQuery('?server=http%3A%2F%2F127.0.0.1%3A4173%2F')).toBe(
+      'http://127.0.0.1:4173'
+    );
+    expect(extractServerUrlFromQuery('?server=ftp://invalid')).toBeNull();
+  });
+
+  it('graduates sandbox by purging demo records only and supports full wipe', () => {
+    const mixed = [
+      ...SANDBOX_DEMO_RECORDS,
+      { id: 'user-note-1', vault_id: 'anymd-local', title: 'My Real Note', path: 'anymd-local/real.md', sandbox_demo: false },
+    ];
+    const graduated = graduateSandboxPurgeDemoOnly(mixed);
+    expect(graduated.purgedCount).toBe(SANDBOX_DEMO_RECORDS.length);
+    expect(graduated.remaining.map((r) => r.id)).toEqual(['user-note-1']);
+    expect(() => fullWipeForReOnboarding()).not.toThrow();
   });
 });

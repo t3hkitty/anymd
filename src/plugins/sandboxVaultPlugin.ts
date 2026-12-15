@@ -70,3 +70,58 @@ export function resetSandboxVault(): Book[] {
   saveBooksForVault('sandbox', SAMPLE_BOOKS);
   return SAMPLE_BOOKS;
 }
+
+export interface SandboxDemoRecord {
+  id: string;
+  vault_id: string;
+  title: string;
+  path: string;
+  sandbox_demo: boolean;
+}
+
+export const SANDBOX_DEMO_RECORDS: SandboxDemoRecord[] = [
+  {
+    id: 'demo-welcome-note',
+    vault_id: 'anymd-local',
+    title: 'Welcome to anyMD Local Sandbox',
+    path: 'anymd-local/welcome.md',
+    sandbox_demo: true,
+  },
+  {
+    id: 'demo-sidecar-sample',
+    vault_id: 'anymd-local',
+    title: 'Sample YAML Sidecar Record',
+    path: 'anymd-local/sample-sidecar.yaml',
+    sandbox_demo: true,
+  },
+];
+
+export function graduateSandboxPurgeDemoOnly<T extends { sandbox_demo?: boolean }>(
+  records: T[]
+): { remaining: T[]; purgedCount: number } {
+  const remaining = records.filter((r) => !r.sandbox_demo);
+  return {
+    remaining,
+    purgedCount: records.length - remaining.length,
+  };
+}
+
+export function fullWipeForReOnboarding(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const keysToRemove = [
+    PERSONAL_VAULT_KEY,
+    SANDBOX_VAULT_KEY,
+    ACTIVE_VAULT_MODE_KEY,
+    'anymd_last_picked_files_v1',
+    'anymd_vault_list_dynamic',
+    'anymd_active_vault',
+    'anymd_onboarding_completed_v1',
+  ];
+  for (const k of keysToRemove) {
+    try {
+      localStorage.removeItem(k);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}

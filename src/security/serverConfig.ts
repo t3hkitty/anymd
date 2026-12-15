@@ -1,14 +1,20 @@
 import { loadStickyPrefs, saveStickyPrefs } from '../utils/stickyPrefs';
 
+export const DEFAULT_GITHUB_PAGES_URL = 'https://t3hkitty.github.io/anymd/';
+
 export interface ServerNetworkConfig {
   bind_address: string;
   port: number;
+  always_open_github?: boolean;
+  github_pages_url?: string;
 }
 
 export const SERVER_CONFIG_KEY = 'anymd_server_network_config_v1';
 export const DEFAULT_SERVER_CONFIG: ServerNetworkConfig = {
   bind_address: '127.0.0.1',
   port: 4173,
+  always_open_github: true,
+  github_pages_url: DEFAULT_GITHUB_PAGES_URL,
 };
 
 const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
@@ -122,6 +128,49 @@ export const SERVER_URL_KEY = 'anymd_server_endpoint_url_v1';
 
 export function normalizeServerUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, '');
+}
+
+export function normalizeGithubPagesUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return DEFAULT_GITHUB_PAGES_URL;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    const href = parsed.toString();
+    return href.endsWith('/') ? href : `${href}/`;
+  } catch {
+    return '';
+  }
+}
+
+export function isValidGithubPagesUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function buildGithubLaunchUrl(pagesUrl: string, localServerUrl: string): string {
+  const base = normalizeGithubPagesUrl(pagesUrl) || DEFAULT_GITHUB_PAGES_URL;
+  const parsed = new URL(base);
+  parsed.searchParams.set('server', normalizeServerUrl(localServerUrl));
+  return parsed.toString();
+}
+
+export function extractServerUrlFromQuery(search: string): string | null {
+  try {
+    const params = new URLSearchParams(search);
+    const raw = params.get('server');
+    if (!raw) return null;
+    const normalized = normalizeServerUrl(raw);
+    return isValidServerUrl(normalized) ? normalized : null;
+  } catch {
+    return null;
+  }
 }
 
 export function isValidServerUrl(raw: string): boolean {
