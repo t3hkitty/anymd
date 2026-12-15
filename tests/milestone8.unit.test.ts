@@ -85,6 +85,14 @@ import {
   fullWipeForReOnboarding,
 } from '../src/plugins/sandboxVaultPlugin';
 import {
+  parseRcloneConfWebdav,
+  importAcknowledgedWebdavRemotes,
+  updateRemoteAcceptsHttp,
+  purgeStoredWebdavRemotes,
+  probeWebdavHeadlessHttp,
+  loadStoredWebdavRemotes,
+} from '../src/security/webdavRcloneStore';
+import {
   compileVolumeSidecarBucket,
   serializeSidecarBucket,
   InMemoryBucketRegistry,
@@ -1411,5 +1419,50 @@ describe('Milestone 8 Unit Tests', () => {
     expect(graduated.purgedCount).toBe(SANDBOX_DEMO_RECORDS.length);
     expect(graduated.remaining.map((r) => r.id)).toEqual(['user-note-1']);
     expect(() => fullWipeForReOnboarding()).not.toThrow();
+  });
+
+  it('enforces rclone.conf acknowledgement, encrypts secrets, and probes WebDAV accepts_http_requests', async () => {
+    const ini = `
+[drive_skip]
+type = drive
+scope = drive
+
+[nextcloud_dav]
+type = webdav
+url = https://cloud.example.com/remote.php/dav/files/alice/
+vendor = nextcloud
+user = alice
+pass = super-secret-pass
+`;
+    const parsed = parseRcloneConfWebdav(ini);
+    expect(parsed.length).toBe(1);
+    expect(parsed[0].name).toBe('nextcloud_dav');
+
+    const blocked = await importAcknowledgedWebdavRemotes(parsed, false);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.importedCount).toBe(0);
+
+    const imported = await importAcknowledgedWebdavRemotes(parsed, true);
+    expect(imported.ok).toBe(true);
+    expect(imported.importedCount).toBe(1);
+    expect(imported.stored[0].accepts_http_requests).toBe(false);
+    expect(imported.stored[0].encrypted_secret).not.toContain('super-secret-pass');
+
+    const toggled = updateRemoteAcceptsHttp('nextcloud_dav', true);
+    expect(toggled[0].accepts_http_requests).toBe(true);
+
+    const okProbe = await probeWebdavHeadlessHttp(toggled[0], async () => new Response(null, { status: 207 }));
+    expect(okProbe.ok).toBe(true);
+    expect(okProbe.corsBlocked).toBe(false);
+
+    const corsProbe = await probeWebdavHeadlessHttp(toggled[0], async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    expect(corsProbe.ok).toBe(false);
+    expect(corsProbe.corsBlocked).toBe(true);
+    expect(corsProbe.statusLabel).toContain('Remote blocked browser CORS');
+
+    purgeStoredWebdavRemotes();
+    expect(loadStoredWebdavRemotes()).toEqual([]);
   });
 });

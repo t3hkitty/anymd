@@ -2370,3 +2370,7 @@
 - Added `always_open_github` (default `true`) and configurable `github_pages_url` (default `https://t3hkitty.github.io/anymd/`, fork-ready for any `*.github.io` URL) to `src/security/serverConfig.ts` and `src/settings/SettingsDrawer.tsx`.
 - Updated `desktop-host/Program.cs` (`WinExe`, `PE_Subsystem=2`) to read `.anymd/server.yaml`, launch `<github_pages_url>?server=<encodedLocalUrl>` via `OpenUrlInDefaultBrowser` (`UserChoice` `ProgId`) when `always_open_github` is enabled, and keep `NotifyIcon` tray actions (`Open UI`, `Open in Browser`, `Open from GitHub`, `Logs`, `Run at Startup`, `Exit`) responsive.
 - Added `?server=` auto-link, GitHub Pages pairing splash (`FREE` badges), and `Local Sandbox (Zero-Cloud)` graduate/full-wipe controls.
+
+## 20261215-1113 (Pacific Time) — Per-WebDAV `accepts_http_requests` & Acknowledged `rclone.conf` Import
+- Created `src/security/webdavRcloneStore.ts`: INI `rclone.conf` parser (`type = webdav`), mandatory security disclosure acknowledgement gate before import, WebCrypto AES-GCM credential encryption at rest (`anymd_webdav_remotes_enc_v1`), `Purge Imported Remotes`, per-remote `accepts_http_requests` (default `false`), and `probeWebdavHeadlessHttp` (`OPTIONS` / `PROPFIND` with CORS-blocked guidance).
+- Wired **WebDAV & rclone.conf Secure Import (Headless HTTP)** in `src/settings/SettingsDrawer.tsx` and added unit tests in `tests/milestone8.unit.test.ts` (`57/57` passing).

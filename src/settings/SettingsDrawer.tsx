@@ -69,6 +69,16 @@ import {
   graduateSandboxPurgeDemoOnly,
   fullWipeForReOnboarding,
 } from '../plugins/sandboxVaultPlugin';
+import {
+  parseRcloneConfWebdav,
+  loadStoredWebdavRemotes,
+  importAcknowledgedWebdavRemotes,
+  updateRemoteAcceptsHttp,
+  purgeStoredWebdavRemotes,
+  probeWebdavHeadlessHttp,
+  type ParsedRcloneWebdavRemote,
+  type StoredWebdavRemote,
+} from '../security/webdavRcloneStore';
 
 const REPOS_STORAGE_KEY = 'lc_md_plugin_repos_v3';
 const DEFAULT_REPOS = [
@@ -213,6 +223,15 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const [serverEndpointStatus, setServerEndpointStatus] = useState<string>('');
   const [confirmFullWipe, setConfirmFullWipe] = useState<boolean>(false);
   const [sandboxStatusMsg, setSandboxStatusMsg] = useState<string>('');
+  const [rcloneConfText, setRcloneConfText] = useState<string>('');
+  const [parsedWebdavRemotes, setParsedWebdavRemotes] = useState<ParsedRcloneWebdavRemote[]>([]);
+  const [selectedWebdavNames, setSelectedWebdavNames] = useState<Record<string, boolean>>({});
+  const [rcloneAck, setRcloneAck] = useState<boolean>(false);
+  const [storedWebdavRemotes, setStoredWebdavRemotes] = useState<StoredWebdavRemote[]>(() =>
+    loadStoredWebdavRemotes()
+  );
+  const [webdavImportStatus, setWebdavImportStatus] = useState<string>('');
+  const [webdavProbeStatus, setWebdavProbeStatus] = useState<Record<string, string>>({});
   const diagnosticsSectionRef = React.useRef<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
@@ -1411,6 +1430,164 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       <span className="font-mono text-[10px] text-emerald-300">{serverEndpointStatus}</span>
                     )}
                   </div>
+                </div>
+                <div className="pt-2 space-y-2 border-t border-neutral-800/80">
+                  <div className="text-[11px] font-semibold text-[#C4B5FD]">
+                    WebDAV &amp; rclone.conf Secure Import (Headless HTTP)
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <label className="cursor-pointer rounded border border-[#8B5CF6]/40 bg-[#151221] px-2 py-1 text-[10px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20">
+                      Load rclone.conf
+                      <input
+                        type="file"
+                        accept=".conf,.ini,.txt"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          const text = await f.text();
+                          setRcloneConfText(text);
+                          const parsed = parseRcloneConfWebdav(text);
+                          setParsedWebdavRemotes(parsed);
+                          const sel: Record<string, boolean> = {};
+                          for (const p of parsed) sel[p.name] = true;
+                          setSelectedWebdavNames(sel);
+                          setWebdavImportStatus(`Found ${parsed.length} WebDAV remote(s)`);
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const parsed = parseRcloneConfWebdav(rcloneConfText);
+                        setParsedWebdavRemotes(parsed);
+                        const sel: Record<string, boolean> = {};
+                        for (const p of parsed) sel[p.name] = true;
+                        setSelectedWebdavNames(sel);
+                        setWebdavImportStatus(`Parsed ${parsed.length} WebDAV remote(s)`);
+                      }}
+                      className="rounded border border-neutral-700 bg-[#0d0b14] px-2 py-1 text-[10px] text-slate-300 hover:border-[#8B5CF6]/50"
+                    >
+                      Parse Pasted Config
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        purgeStoredWebdavRemotes();
+                        setStoredWebdavRemotes([]);
+                        setWebdavImportStatus('Purged all stored WebDAV remotes & credentials ✓');
+                      }}
+                      className="rounded border border-rose-500/40 bg-rose-950/30 px-2 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-950/50"
+                    >
+                      Purge Imported Remotes
+                    </button>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={rcloneConfText}
+                    onChange={(e) => setRcloneConfText(e.target.value)}
+                    placeholder="[my_webdav]&#10;type = webdav&#10;url = https://cloud.example.com/remote.php/dav/files/user/"
+                    className="w-full rounded border border-neutral-700 bg-[#0d0b14] p-1.5 font-mono text-[10px] text-slate-200"
+                  />
+                  {parsedWebdavRemotes.length > 0 && (
+                    <div className="space-y-1 rounded border border-[#8B5CF6]/30 bg-[#0d0b14] p-2">
+                      {parsedWebdavRemotes.map((r) => (
+                        <label key={r.name} className="flex items-center gap-2 text-[10px] text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedWebdavNames[r.name])}
+                            onChange={(e) =>
+                              setSelectedWebdavNames({ ...selectedWebdavNames, [r.name]: e.target.checked })
+                            }
+                            className="accent-[#8B5CF6]"
+                          />
+                          <span className="font-mono font-semibold text-[#C4B5FD]">{r.name}</span>
+                          <span className="truncate font-mono text-slate-400">{r.url}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  <label className="flex cursor-pointer items-start gap-2 rounded border border-amber-500/40 bg-amber-950/20 p-2 text-[10px] text-amber-200">
+                    <input
+                      type="checkbox"
+                      checked={rcloneAck}
+                      onChange={(e) => setRcloneAck(e.target.checked)}
+                      className="mt-0.5 accent-[#8B5CF6]"
+                    />
+                    <span>
+                      I acknowledge that WebDAV credentials (pass / bearer_token) are encrypted at rest in local client storage / .anymd/webdav-remotes.enc (gitignored), never written to .md/.yaml/git, and sent only over HTTPS or 127.0.0.1 loopback.
+                    </span>
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!rcloneAck || parsedWebdavRemotes.length === 0}
+                      onClick={async () => {
+                        const chosen = parsedWebdavRemotes.filter((r) => selectedWebdavNames[r.name]);
+                        const res = await importAcknowledgedWebdavRemotes(chosen, rcloneAck);
+                        if (!res.ok) {
+                          setWebdavImportStatus(res.error || 'Import blocked');
+                          return;
+                        }
+                        setStoredWebdavRemotes(res.stored);
+                        setWebdavImportStatus(`Imported ${res.importedCount} encrypted WebDAV remote(s) ✓`);
+                      }}
+                      className="rounded bg-[#8B5CF6] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-[#7C3AED] disabled:opacity-40"
+                    >
+                      Import Selected Remotes
+                    </button>
+                    {webdavImportStatus && (
+                      <span className="font-mono text-[10px] text-emerald-300">{webdavImportStatus}</span>
+                    )}
+                  </div>
+                  {storedWebdavRemotes.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      {storedWebdavRemotes.map((rem) => (
+                        <div
+                          key={rem.name}
+                          className="space-y-1 rounded border border-neutral-800 bg-[#0d0b14] p-2 text-[10px]"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-semibold text-[#C4B5FD]">{rem.name}</span>
+                            <span className="truncate font-mono text-slate-400">{rem.url}</span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="flex cursor-pointer items-center gap-1.5 text-slate-300">
+                              <input
+                                type="checkbox"
+                                checked={rem.accepts_http_requests}
+                                onChange={(e) => {
+                                  setStoredWebdavRemotes(
+                                    updateRemoteAcceptsHttp(rem.name, e.target.checked)
+                                  );
+                                }}
+                                className="accent-[#8B5CF6]"
+                              />
+                              <span>Accepts HTTP Requests (Headless Browser Direct)</span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const probe = await probeWebdavHeadlessHttp(rem);
+                                setWebdavProbeStatus({
+                                  ...webdavProbeStatus,
+                                  [rem.name]: probe.statusLabel,
+                                });
+                              }}
+                              className="rounded border border-emerald-500/50 bg-emerald-950/30 px-2 py-0.5 font-semibold text-emerald-200 hover:bg-emerald-950/50"
+                            >
+                              Test Headless HTTP (OPTIONS / PROPFIND)
+                            </button>
+                          </div>
+                          {webdavProbeStatus[rem.name] && (
+                            <div className="font-mono text-[10px] text-amber-300">
+                              {webdavProbeStatus[rem.name]}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
