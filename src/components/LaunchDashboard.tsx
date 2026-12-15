@@ -15,8 +15,28 @@ import {
 import {
   loadFolderAclConfig,
   saveFolderAclConfig,
+  saveFolderSchemaWithBak,
+  revertFolderSchemaFromBak,
   type FolderAclConfig,
 } from '../security/folderAclPolicy';
+import {
+  listPendingChanges,
+  approvePendingChange,
+  rejectPendingChange,
+  type PendingAdminChange,
+} from '../security/dualApprovalQueue';
+import {
+  loadAdminOperators,
+  filterAdminLogs,
+  type AdminLogFilter,
+  type AdminOperator,
+} from '../security/remoteAdminAuth';
+import {
+  validateAndRunSandboxedExtension,
+  saveExtensionWithBak,
+  rollbackExtensionCode,
+} from '../extensions/extensionSandboxRunner';
+import { getQaLogs } from '../utils/qaLogger';
 import { exportAllLocalDataZip, formatBackupZipFilename } from '../testing/lanTestingBundle';
 
 export interface LaunchDashboardProps {
@@ -39,6 +59,13 @@ export const LaunchDashboard: React.FC<LaunchDashboardProps> = ({
   );
   const [probeStatus, setProbeStatus] = useState<Record<string, string>>({});
   const [aclConfig, setAclConfig] = useState<FolderAclConfig>(() => loadFolderAclConfig());
+  const [pendingChanges, setPendingChanges] = useState<PendingAdminChange[]>(() => listPendingChanges());
+  const [schemaFolder, setSchemaFolder] = useState<string>('accounting');
+  const [schemaYaml, setSchemaYaml] = useState<string>('schema: "anymd/accounting_folder"\nrequired_fields:\n  - ledger_id\ncreator_and_it:\n  - private_notes');
+  const [adminOps] = useState<AdminOperator[]>(() => loadAdminOperators());
+  const [logFilter, setLogFilter] = useState<AdminLogFilter>('all');
+  const [extCode, setExtCode] = useState<string>('cloned.checked = true;');
+  const [adminConsoleStatus, setAdminConsoleStatus] = useState<string>('');
 
   const lanOnly = Boolean(serverConfig.lan_only_no_cloud);
 
@@ -275,6 +302,154 @@ export const LaunchDashboard: React.FC<LaunchDashboardProps> = ({
                 </div>
               );
             })}
+          </div>
+        </div>
+
+        {/* 5. Remote Admin Console: Dual-Approval Queue, Schemas, Admins, Logs, & Sandboxed Extensions */}
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          <div className="rounded-xl border border-[#8B5CF6]/30 bg-[#151221] p-3 space-y-2">
+            <div className="text-xs font-bold text-[#C4B5FD]">
+              Pending Saves (Awaiting 2nd Admin Approval) ({pendingChanges.length})
+            </div>
+            {pendingChanges.length === 0 ? (
+              <div className="text-[10px] text-slate-400">No pending saves awaiting second-admin approval.</div>
+            ) : (
+              pendingChanges.map((chg) => (
+                <div key={chg.change_id} className="rounded border border-amber-500/40 bg-[#0d0b14] p-2 text-[10px] space-y-1">
+                  <div className="font-mono font-bold text-amber-200">
+                    {chg.target_type} · {chg.target_path}
+                  </div>
+                  <div className="text-slate-400">Proposed by: {chg.proposed_by_pubkey}</div>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = approvePendingChange(chg.change_id, 'second-admin-key');
+                        setPendingChanges(listPendingChanges());
+                        setAdminConsoleStatus(res.ok ? `Approved ${chg.change_id} ✓` : res.error || 'Blocked');
+                      }}
+                      className="rounded bg-emerald-600 px-2 py-0.5 font-semibold text-white"
+                    >
+                      Approve &amp; Commit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        rejectPendingChange(chg.change_id, 'second-admin-key');
+                        setPendingChanges(listPendingChanges());
+                        setAdminConsoleStatus(`Rejected ${chg.change_id}`);
+                      }}
+                      className="rounded border border-rose-500/40 px-2 py-0.5 text-rose-200"
+                    >
+                      Reject / Discard
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+            <div className="pt-1 border-t border-neutral-800 space-y-1.5">
+              <div className="text-[11px] font-bold text-[#C4B5FD]">
+                Per-Folder .yaml Schema Editor ({schemaFolder}/)
+              </div>
+              <textarea
+                rows={3}
+                value={schemaYaml}
+                onChange={(e) => setSchemaYaml(e.target.value)}
+                className="w-full rounded border border-neutral-700 bg-[#0d0b14] p-1.5 font-mono text-[10px] text-slate-200"
+              />
+              <div className="flex gap-1.5 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = saveFolderSchemaWithBak(schemaFolder, schemaYaml);
+                    setAdminConsoleStatus(res.ok ? `Saved ${schemaFolder}.yaml (.bak created) ✓` : res.error || 'Error');
+                  }}
+                  className="rounded bg-[#8B5CF6] px-2 py-1 font-semibold text-white"
+                >
+                  Save Schema (.bak)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = revertFolderSchemaFromBak(schemaFolder);
+                    if (res.ok && res.record) setSchemaYaml(res.record.yaml);
+                    setAdminConsoleStatus(res.ok ? `Reverted ${schemaFolder}.yaml from .bak ✓` : res.error || 'No .bak');
+                  }}
+                  className="rounded border border-neutral-700 px-2 py-1 text-slate-300"
+                >
+                  Revert .bak
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#8B5CF6]/30 bg-[#151221] p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-bold text-[#C4B5FD]">
+                Admins ({adminOps.length}) &amp; Client Failure Logs
+              </div>
+              <select
+                aria-label="Admin Log Filter"
+                value={logFilter}
+                onChange={(e) => setLogFilter(e.target.value as AdminLogFilter)}
+                className="rounded border border-neutral-700 bg-[#0d0b14] px-1.5 py-0.5 text-[10px] text-slate-200"
+              >
+                <option value="all">All Logs</option>
+                <option value="client_failures">Client Failures (401/403/5xx)</option>
+                <option value="schema_yaml">Schema/YAML Errors</option>
+                <option value="extension_runtime">Extension Runtime</option>
+              </select>
+            </div>
+            <div className="max-h-16 overflow-y-auto space-y-0.5 font-mono text-[9px] text-slate-400">
+              {filterAdminLogs(getQaLogs(), logFilter).slice(-4).map((l, idx) => (
+                <div key={`${l.ts}-${idx}`} className="truncate">[{l.level}] {l.source}: {l.message}</div>
+              ))}
+            </div>
+            <div className="pt-1 border-t border-neutral-800 space-y-1.5">
+              <div className="text-[11px] font-bold text-[#C4B5FD]">Extensions &amp; Sandboxed Code</div>
+              <textarea
+                rows={2}
+                value={extCode}
+                onChange={(e) => setExtCode(e.target.value)}
+                className="w-full rounded border border-neutral-700 bg-[#0d0b14] p-1.5 font-mono text-[10px] text-slate-200"
+              />
+              <div className="flex flex-wrap gap-1.5 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = validateAndRunSandboxedExtension(extCode, { title: 'Sample' });
+                    setAdminConsoleStatus(res.ok ? 'Sandbox dry-run PASS ✓' : res.error || 'Blocked');
+                  }}
+                  className="rounded border border-emerald-500/40 bg-emerald-950/30 px-2 py-1 font-semibold text-emerald-200"
+                >
+                  Dry-Run Sandbox
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = saveExtensionWithBak('custom-ext-1', extCode);
+                    setAdminConsoleStatus(res.ok ? 'Saved extension (.bak) ✓' : res.error || 'Blocked');
+                  }}
+                  className="rounded bg-[#8B5CF6] px-2 py-1 font-semibold text-white"
+                >
+                  Save Extension (.bak)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = rollbackExtensionCode('custom-ext-1');
+                    if (res.ok && res.record) setExtCode(res.record.code);
+                    setAdminConsoleStatus(res.ok ? 'Rolled back extension ✓' : res.error || 'No .bak');
+                  }}
+                  className="rounded border border-neutral-700 px-2 py-1 text-slate-300"
+                >
+                  Rollback Extension Code
+                </button>
+              </div>
+              {adminConsoleStatus && (
+                <div className="font-mono text-[10px] text-emerald-300">{adminConsoleStatus}</div>
+              )}
+            </div>
           </div>
         </div>
       </div>

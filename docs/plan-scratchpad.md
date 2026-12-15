@@ -2389,3 +2389,8 @@
 - Added `src/components/AdminLoginModal.tsx` and header **Admin Login** / **Remote Admin • Active** / **Sign Out / Lock** controls in `src/components/VaultWorkspaceLayout.tsx`.
 - Added `isDirectAdminRoute` (`?admin=1`, `?mode=admin`, `#admin`, `/anymdadmin`, `/admin`) and `buildDirectAdminLink` in `src/security/serverConfig.ts`, plus **Copy Direct Admin Link** in `src/components/LaunchDashboard.tsx`.
 - Updated `desktop-host/Program.cs` to `302` redirect `GET /anymdadmin` and `GET /admin` to `/?admin=1`.
+
+## 20261215-1146 (Pacific Time) — Full Remote Admin Console & Dual-Approval Temp Staging
+- Expanded `src/security/folderAclPolicy.ts` with `R`/`RW` folder permissions (`setClientFolderPermission`, `evaluateFolderMutation`) and per-folder `.yaml` schema editor + `.bak` snapshot/revert.
+- Created `src/security/remoteAdminAuth.ts` (multi-admin registry with last-`creator` lockout protection, `filterAdminLogs`) and `src/extensions/extensionSandboxRunner.ts` (AST host-escape guard + dry-run + `.bak` rollback).
+- Created `src/security/dualApprovalQueue.ts` (`.pending.yaml` temp staging, `403` self-approval block, second-admin approve + `.bak` commit, solo-admin `< 2` deadlock safeguard) and wired all Admin Console panels into `src/components/LaunchDashboard.tsx`.

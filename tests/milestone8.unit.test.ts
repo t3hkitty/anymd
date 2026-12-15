@@ -85,7 +85,30 @@ import {
 import {
   DEFAULT_FOLDER_ACL_CONFIG,
   evaluateFolderAccess,
+  registerServerFolder,
+  setClientFolderPermission,
+  evaluateFolderMutation,
+  saveFolderSchemaWithBak,
+  revertFolderSchemaFromBak,
 } from '../src/security/folderAclPolicy';
+import {
+  addAdminOperator,
+  revokeAdminOperator,
+  filterAdminLogs,
+} from '../src/security/remoteAdminAuth';
+import {
+  validateAndRunSandboxedExtension,
+  saveExtensionWithBak,
+  rollbackExtensionCode,
+} from '../src/extensions/extensionSandboxRunner';
+import {
+  isDualApprovalRequired,
+  stagePendingChange,
+  listPendingChanges,
+  approvePendingChange,
+  rejectPendingChange,
+  clearPendingChanges,
+} from '../src/security/dualApprovalQueue';
 import {
   SANDBOX_DEMO_RECORDS,
   graduateSandboxPurgeDemoOnly,
@@ -1555,5 +1578,58 @@ pass = super-secret-pass
     expect(buildDirectAdminLink('https://t3hkitty.github.io/anymd/', 'http://192.168.1.129:4173/')).toBe(
       'https://t3hkitty.github.io/anymd/?admin=1&server=http%3A%2F%2F192.168.1.129%3A4173'
     );
+  });
+
+  it('supports R/RW folder ACLs, .yaml schema .bak revert, multi-admin lockout, sandboxed extensions, and dual-approval queue', () => {
+    const withNew = registerServerFolder('payroll', DEFAULT_FOLDER_ACL_CONFIG);
+    expect(withNew.exposed_folders).toContain('payroll');
+
+    const readOnlyAcl = setClientFolderPermission('accounting_client', 'accounting', 'R', withNew);
+    expect(evaluateFolderMutation('accounting_client', 'accounting/ledger.yaml', 'read', readOnlyAcl).allowed).toBe(true);
+    expect(evaluateFolderMutation('accounting_client', 'accounting/ledger.yaml', 'write', readOnlyAcl).statusCode).toBe(403);
+
+    saveFolderSchemaWithBak('accounting', 'schema: "v1"\nrequired: true');
+    saveFolderSchemaWithBak('accounting', 'schema: "v2"\nrequired: false');
+    const reverted = revertFolderSchemaFromBak('accounting');
+    expect(reverted.ok).toBe(true);
+    expect(reverted.record?.yaml).toContain('v1');
+
+    const revokeLast = revokeAdminOperator('creator', 'creator-primary-key');
+    expect(revokeLast.ok).toBe(false);
+    const addedIt = addAdminOperator('creator', { pubkey: 'it-admin-2', label: 'IT 2', role: 'it_crowd' });
+    expect(addedIt.ok).toBe(true);
+
+    const filtered = filterAdminLogs(
+      [{ ts: '1', level: 'warn', source: 'folder-acl', message: '403 Forbidden' }],
+      'client_failures'
+    );
+    expect(filtered.length).toBe(1);
+
+    const blockedEscape = validateAndRunSandboxedExtension('process.exit(1)', {});
+    expect(blockedEscape.ok).toBe(false);
+    const okRun = validateAndRunSandboxedExtension('cloned.ok = true;', { a: 1 });
+    expect(okRun.ok).toBe(true);
+    expect(okRun.output?.ok).toBe(true);
+    saveExtensionWithBak('ext-test', 'cloned.v = 1;');
+    saveExtensionWithBak('ext-test', 'cloned.v = 2;');
+    expect(rollbackExtensionCode('ext-test').record?.code).toContain('v = 1');
+
+    clearPendingChanges();
+    expect(isDualApprovalRequired(1, true)).toBe(false);
+    expect(isDualApprovalRequired(2, true)).toBe(true);
+    const chg = stagePendingChange({
+      target_type: 'folder_schema',
+      target_path: 'accounting.yaml',
+      proposed_by_pubkey: 'admin-a',
+      diff_summary: 'v1 -> v2',
+      before_snapshot: 'v1',
+      staged_payload: 'v2',
+    });
+    expect(listPendingChanges().length).toBe(1);
+    expect(approvePendingChange(chg.change_id, 'admin-a').statusCode).toBe(403);
+    const approved = approvePendingChange(chg.change_id, 'admin-b');
+    expect(approved.ok).toBe(true);
+    expect(approved.bakSnapshot).toBe('v1');
+    expect(rejectPendingChange('nonexistent', 'admin-b').removed).toBe(false);
   });
 });
