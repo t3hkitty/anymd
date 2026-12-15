@@ -644,6 +644,15 @@ namespace AnymdHost
 
                 string path = req.Url != null ? req.Url.AbsolutePath : "/";
 
+                if (req.HttpMethod == "GET" &&
+                    (string.Equals(path, "/anymdadmin", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(path, "/admin", StringComparison.OrdinalIgnoreCase)))
+                {
+                    res.StatusCode = 302;
+                    res.RedirectLocation = "/?admin=1";
+                    return;
+                }
+
                 if (req.HttpMethod == "GET" && path == "/api/health")
                 {
                     WriteJson(res, 200, "{\"ok\":true,\"app\":\"anymd\"}");

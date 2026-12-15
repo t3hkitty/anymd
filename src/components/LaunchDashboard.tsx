@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import {
   loadServerConfig,
   saveServerConfig,
+  buildDirectAdminLink,
+  loadServerEndpointUrl,
   type ServerNetworkConfig,
 } from '../security/serverConfig';
 import {
@@ -51,6 +53,17 @@ export const LaunchDashboard: React.FC<LaunchDashboardProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const base = typeof window !== 'undefined' ? window.location.href : 'http://127.0.0.1:4173/';
+                const link = buildDirectAdminLink(base, loadServerEndpointUrl());
+                void navigator.clipboard?.writeText(link);
+              }}
+              className="rounded border border-emerald-500/50 bg-emerald-950/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-950/50"
+            >
+              Copy Direct Admin Link
+            </button>
             <button
               type="button"
               onClick={async () => {

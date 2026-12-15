@@ -2384,3 +2384,8 @@
 - Updated `desktop-host/Program.cs`: `always_open_github` defaults to `false` (native embedded `WebView2` Control Center Dashboard on launch, `BrowsersDelta=0`); `OpenUrlInDefaultBrowser` resolves `HKCU\...\UrlAssociations\https\UserChoice` (`ProgId`) or Firefox `App Paths` with zero `UseShellExecute = true` Edge fallback.
 - Created `src/components/LaunchDashboard.tsx`: Control Center Dashboard with Recent Vaults, Network & Server Mode (`Headless Server Mode`, `LAN-Only Strict Mode (No-Cloud)`), `rclone` `HTTP` checkboxes (`Blocked by LAN-Only No-Cloud Mode` badge when active), and Headless Client Folder Access & Role Locks.
 - Created `src/security/folderAclPolicy.ts`: `exposed_folders`, `client_folder_locks` (`accounting_client`, `inventory_client`, `admin_client`), and `evaluateFolderAccess` (`403 Forbidden` on traversal/`..` or out-of-scope folders).
+
+## 20261215-1143 (Pacific Time) — On-Page `Admin Login` & Direct `anymdadmin` Route
+- Added `src/components/AdminLoginModal.tsx` and header **Admin Login** / **Remote Admin • Active** / **Sign Out / Lock** controls in `src/components/VaultWorkspaceLayout.tsx`.
+- Added `isDirectAdminRoute` (`?admin=1`, `?mode=admin`, `#admin`, `/anymdadmin`, `/admin`) and `buildDirectAdminLink` in `src/security/serverConfig.ts`, plus **Copy Direct Admin Link** in `src/components/LaunchDashboard.tsx`.
+- Updated `desktop-host/Program.cs` to `302` redirect `GET /anymdadmin` and `GET /admin` to `/?admin=1`.

@@ -79,6 +79,8 @@ import {
   isValidGithubPagesUrl,
   buildGithubLaunchUrl,
   isClientIpAllowed,
+  isDirectAdminRoute,
+  buildDirectAdminLink,
 } from '../src/security/serverConfig';
 import {
   DEFAULT_FOLDER_ACL_CONFIG,
@@ -1540,5 +1542,18 @@ pass = super-secret-pass
     const otherFolder = evaluateFolderAccess('accounting_client', 'general/notes.md', DEFAULT_FOLDER_ACL_CONFIG);
     expect(otherFolder.allowed).toBe(false);
     expect(otherFolder.statusCode).toBe(403);
+  });
+
+  it('detects direct anymdadmin routes (?admin=1, #admin, /anymdadmin) and builds direct admin links', () => {
+    expect(isDirectAdminRoute({ search: '?admin=1' })).toBe(true);
+    expect(isDirectAdminRoute({ search: '?mode=admin' })).toBe(true);
+    expect(isDirectAdminRoute({ hash: '#admin' })).toBe(true);
+    expect(isDirectAdminRoute({ pathname: '/anymdadmin' })).toBe(true);
+    expect(isDirectAdminRoute({ pathname: '/anymd/admin/' })).toBe(true);
+    expect(isDirectAdminRoute({ pathname: '/', search: '', hash: '' })).toBe(false);
+
+    expect(buildDirectAdminLink('https://t3hkitty.github.io/anymd/', 'http://192.168.1.129:4173/')).toBe(
+      'https://t3hkitty.github.io/anymd/?admin=1&server=http%3A%2F%2F192.168.1.129%3A4173'
+    );
   });
 });

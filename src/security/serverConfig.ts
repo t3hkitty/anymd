@@ -257,3 +257,36 @@ export async function probeServerEndpoint(
     };
   }
 }
+
+export function isDirectAdminRoute(loc: {
+  search?: string;
+  hash?: string;
+  pathname?: string;
+}): boolean {
+  const search = (loc.search || '').trim();
+  const hash = (loc.hash || '').trim().toLowerCase();
+  const pathname = (loc.pathname || '').trim().toLowerCase().replace(/\/+$/, '');
+
+  if (hash === '#admin') return true;
+  if (pathname.endsWith('/anymdadmin') || pathname.endsWith('/admin')) return true;
+
+  try {
+    const params = new URLSearchParams(search);
+    if (params.get('admin') === '1' || params.get('mode') === 'admin') {
+      return true;
+    }
+  } catch {
+    // Ignore malformed query
+  }
+  return false;
+}
+
+export function buildDirectAdminLink(baseUrl: string, serverUrl: string): string {
+  const cleanBase = (baseUrl || DEFAULT_GITHUB_PAGES_URL).split('?')[0].split('#')[0];
+  const parsed = new URL(cleanBase);
+  parsed.searchParams.set('admin', '1');
+  if (serverUrl && isValidServerUrl(serverUrl)) {
+    parsed.searchParams.set('server', normalizeServerUrl(serverUrl));
+  }
+  return parsed.toString();
+}

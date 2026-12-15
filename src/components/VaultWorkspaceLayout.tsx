@@ -3,7 +3,9 @@ import {
   extractServerUrlFromQuery,
   saveServerEndpointUrl,
   probeServerEndpoint,
+  isDirectAdminRoute,
 } from '../security/serverConfig';
+import { AdminLoginModal, type AdminSession } from './AdminLoginModal';
 import { CleanSlateOnboardingModal } from './CleanSlateOnboardingModal';
 import { LaunchDashboard } from './LaunchDashboard';
 import { TestingMenuDrawer } from '../testing/TestingMenuDrawer';
@@ -170,6 +172,8 @@ export const VaultWorkspaceLayout: React.FC = () => {
   const [testingMode, setTestingMode] = useState<boolean>(() => loadTestingMode());
   const [isTestingMenuOpen, setIsTestingMenuOpen] = useState<boolean>(false);
   const [showControlCenter, setShowControlCenter] = useState<boolean>(true);
+  const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
+  const [isAdminLoginOpen, setIsAdminLoginOpen] = useState<boolean>(false);
   const [isCleanSlateOpen, setIsCleanSlateOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return !loadTestingMode() && !loadOnboardingDontShow();
@@ -189,6 +193,12 @@ export const VaultWorkspaceLayout: React.FC = () => {
     }
     if (window.location.hash === '#diagnostics') {
       setIsSettingsOpen(true);
+    }
+    if (isDirectAdminRoute(window.location)) {
+      setShowControlCenter(true);
+      if (!adminSession) {
+        setIsAdminLoginOpen(true);
+      }
     }
   }, []);
 
@@ -992,6 +1002,32 @@ export const VaultWorkspaceLayout: React.FC = () => {
             )}
           </div>
           <div className="flex items-center gap-2">
+            {!adminSession ? (
+              <button
+                type="button"
+                onClick={() => setIsAdminLoginOpen(true)}
+                className="rounded bg-[#8B5CF6] px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-[#7C3AED]"
+              >
+                Admin Login
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowControlCenter(true)}
+                  className="rounded border border-emerald-500/50 bg-emerald-950/40 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300"
+                >
+                  Remote Admin &bull; Active
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminSession(null)}
+                  className="rounded border border-rose-500/40 bg-rose-950/30 px-2 py-0.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-950/50"
+                >
+                  Sign Out / Lock
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setShowControlCenter((v) => !v)}
@@ -1015,6 +1051,14 @@ export const VaultWorkspaceLayout: React.FC = () => {
             </button>
           </div>
         </div>
+        <AdminLoginModal
+          isOpen={isAdminLoginOpen}
+          onClose={() => setIsAdminLoginOpen(false)}
+          onAuthenticated={(session) => {
+            setAdminSession(session);
+            setShowControlCenter(true);
+          }}
+        />
         <CleanSlateOnboardingModal
           isOpen={isCleanSlateOpen}
           hasExistingLocalData={liveVaultFiles.length > 0}
@@ -2022,6 +2066,32 @@ export const VaultWorkspaceLayout: React.FC = () => {
             )}
           </div>
           <div className="flex items-center gap-2">
+            {!adminSession ? (
+              <button
+                type="button"
+                onClick={() => setIsAdminLoginOpen(true)}
+                className="rounded bg-[#8B5CF6] px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-[#7C3AED]"
+              >
+                Admin Login
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowControlCenter(true)}
+                  className="rounded border border-emerald-500/50 bg-emerald-950/40 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300"
+                >
+                  Remote Admin &bull; Active
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminSession(null)}
+                  className="rounded border border-rose-500/40 bg-rose-950/30 px-2 py-0.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-950/50"
+                >
+                  Sign Out / Lock
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setShowControlCenter((v) => !v)}
@@ -2045,6 +2115,14 @@ export const VaultWorkspaceLayout: React.FC = () => {
             </button>
           </div>
         </div>
+        <AdminLoginModal
+          isOpen={isAdminLoginOpen}
+          onClose={() => setIsAdminLoginOpen(false)}
+          onAuthenticated={(session) => {
+            setAdminSession(session);
+            setShowControlCenter(true);
+          }}
+        />
         <CleanSlateOnboardingModal
           isOpen={isCleanSlateOpen}
           hasExistingLocalData={liveVaultFiles.length > 0}
@@ -2673,6 +2751,32 @@ export const VaultWorkspaceLayout: React.FC = () => {
             )}
           </div>
           <div className="flex items-center gap-2">
+            {!adminSession ? (
+              <button
+                type="button"
+                onClick={() => setIsAdminLoginOpen(true)}
+                className="rounded bg-[#8B5CF6] px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-[#7C3AED]"
+              >
+                Admin Login
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowControlCenter(true)}
+                  className="rounded border border-emerald-500/50 bg-emerald-950/40 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300"
+                >
+                  Remote Admin &bull; Active
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminSession(null)}
+                  className="rounded border border-rose-500/40 bg-rose-950/30 px-2 py-0.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-950/50"
+                >
+                  Sign Out / Lock
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setShowControlCenter((v) => !v)}
@@ -2696,6 +2800,14 @@ export const VaultWorkspaceLayout: React.FC = () => {
             </button>
           </div>
         </div>
+        <AdminLoginModal
+          isOpen={isAdminLoginOpen}
+          onClose={() => setIsAdminLoginOpen(false)}
+          onAuthenticated={(session) => {
+            setAdminSession(session);
+            setShowControlCenter(true);
+          }}
+        />
         <CleanSlateOnboardingModal
           isOpen={isCleanSlateOpen}
           hasExistingLocalData={liveVaultFiles.length > 0}
@@ -3184,6 +3296,32 @@ export const VaultWorkspaceLayout: React.FC = () => {
             )}
           </div>
           <div className="flex items-center gap-2">
+            {!adminSession ? (
+              <button
+                type="button"
+                onClick={() => setIsAdminLoginOpen(true)}
+                className="rounded bg-[#8B5CF6] px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-[#7C3AED]"
+              >
+                Admin Login
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowControlCenter(true)}
+                  className="rounded border border-emerald-500/50 bg-emerald-950/40 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300"
+                >
+                  Remote Admin &bull; Active
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminSession(null)}
+                  className="rounded border border-rose-500/40 bg-rose-950/30 px-2 py-0.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-950/50"
+                >
+                  Sign Out / Lock
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setShowControlCenter((v) => !v)}
@@ -3207,6 +3345,14 @@ export const VaultWorkspaceLayout: React.FC = () => {
             </button>
           </div>
         </div>
+        <AdminLoginModal
+          isOpen={isAdminLoginOpen}
+          onClose={() => setIsAdminLoginOpen(false)}
+          onAuthenticated={(session) => {
+            setAdminSession(session);
+            setShowControlCenter(true);
+          }}
+        />
         <CleanSlateOnboardingModal
           isOpen={isCleanSlateOpen}
           hasExistingLocalData={liveVaultFiles.length > 0}
@@ -3408,6 +3554,32 @@ export const VaultWorkspaceLayout: React.FC = () => {
             )}
           </div>
           <div className="flex items-center gap-2">
+            {!adminSession ? (
+              <button
+                type="button"
+                onClick={() => setIsAdminLoginOpen(true)}
+                className="rounded bg-[#8B5CF6] px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-[#7C3AED]"
+              >
+                Admin Login
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowControlCenter(true)}
+                  className="rounded border border-emerald-500/50 bg-emerald-950/40 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300"
+                >
+                  Remote Admin &bull; Active
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminSession(null)}
+                  className="rounded border border-rose-500/40 bg-rose-950/30 px-2 py-0.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-950/50"
+                >
+                  Sign Out / Lock
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setShowControlCenter((v) => !v)}
@@ -3431,6 +3603,14 @@ export const VaultWorkspaceLayout: React.FC = () => {
             </button>
           </div>
         </div>
+        <AdminLoginModal
+          isOpen={isAdminLoginOpen}
+          onClose={() => setIsAdminLoginOpen(false)}
+          onAuthenticated={(session) => {
+            setAdminSession(session);
+            setShowControlCenter(true);
+          }}
+        />
         <CleanSlateOnboardingModal
           isOpen={isCleanSlateOpen}
           hasExistingLocalData={liveVaultFiles.length > 0}
@@ -3619,6 +3799,32 @@ export const VaultWorkspaceLayout: React.FC = () => {
             )}
           </div>
           <div className="flex items-center gap-2">
+            {!adminSession ? (
+              <button
+                type="button"
+                onClick={() => setIsAdminLoginOpen(true)}
+                className="rounded bg-[#8B5CF6] px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-[#7C3AED]"
+              >
+                Admin Login
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowControlCenter(true)}
+                  className="rounded border border-emerald-500/50 bg-emerald-950/40 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300"
+                >
+                  Remote Admin &bull; Active
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminSession(null)}
+                  className="rounded border border-rose-500/40 bg-rose-950/30 px-2 py-0.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-950/50"
+                >
+                  Sign Out / Lock
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setShowControlCenter((v) => !v)}
@@ -3642,6 +3848,14 @@ export const VaultWorkspaceLayout: React.FC = () => {
             </button>
           </div>
         </div>
+        <AdminLoginModal
+          isOpen={isAdminLoginOpen}
+          onClose={() => setIsAdminLoginOpen(false)}
+          onAuthenticated={(session) => {
+            setAdminSession(session);
+            setShowControlCenter(true);
+          }}
+        />
         <CleanSlateOnboardingModal
           isOpen={isCleanSlateOpen}
           hasExistingLocalData={liveVaultFiles.length > 0}
