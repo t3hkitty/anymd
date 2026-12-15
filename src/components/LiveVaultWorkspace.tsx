@@ -478,7 +478,7 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                   onClick={() => setIsVaultDropdownOpen(false)}
                   className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left font-mono text-[11px] text-emerald-300 hover:bg-[#151221]"
                 >
-                  <span>{chosenFolderLabel || 'Active Vault'}</span>
+                  <span>{chosenFolderLabel || 'Unassigned Vault (No Folder Selected)'}</span>
                   <span>✓</span>
                 </button>
                 {linkedVaults
@@ -543,6 +543,28 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                   className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#151221]"
                 >
                   <span>Add from Local</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsVaultDropdownOpen(false);
+                    setIsVaultLoadModalOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#151221]"
+                >
+                  <span>+ Name / Create Vault</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsVaultDropdownOpen(false);
+                    window.dispatchEvent(new CustomEvent('anymd:open-sandbox-builder'));
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold text-emerald-300 hover:bg-[#151221]"
+                >
+                  <span>Sandbox Builder</span>
                 </button>
               </div>
             )}

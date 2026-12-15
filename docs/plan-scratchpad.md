@@ -2412,3 +2412,7 @@
 ## 20261215-1212 (Pacific Time) — Unify Duplicate Onboarding Modals on Refresh
 - Stopped `CleanSlateOnboardingModal` from auto-opening on boot/refresh in `src/components/VaultWorkspaceLayout.tsx` (`isCleanSlateOpen` defaults to `false`; opens only on explicit user click).
 - Unified `Continue with Existing Data`, `Don't show again`, `Admin Setup: Claim This Host`, and `Export All Data (.zip)` / `Import Data / LAN Testing Bundle (.zip)` / `Download LAN Testing Bundle (.zip)` inside `src/components/OnboardingModal.tsx`.
+
+## 20261215-1231 (Pacific Time) — Guided Sandbox Builder & Unassigned Vault Fix
+- Created `src/testing/sandboxBuilderEngine.ts` and `src/components/SandboxBuilderModal.tsx`: 3-step guided Sandbox Builder (`Pick Extension / Plugin` -> `Review & Toggle Permissions` -> `Generate Sample DB & Inspect`) with linked presets (`tp_roll`, `chronoshrimp`, `duct_tape`, `yield_calculator`, `creator_and_it`, `vaultr`, `anyzip`, `kittlibr`), `unlinked_demo` (`0 R / 0 RW` warning + multi-frame ASCII flower-egg bunny animation / Suit Mode `403 No R/RW Privileges Assigned` fallback), and live role permission preview.
+- Updated `src/components/LiveVaultWorkspace.tsx` (`Unassigned Vault (No Folder Selected)` + `+ Name / Create Vault` + `Sandbox Builder` in `VAULTS` dropdown) and `src/components/VaultWorkspaceLayout.tsx`.

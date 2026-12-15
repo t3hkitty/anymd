@@ -7,6 +7,7 @@ import {
 } from '../security/serverConfig';
 import { AdminLoginModal, type AdminSession } from './AdminLoginModal';
 import { CleanSlateOnboardingModal } from './CleanSlateOnboardingModal';
+import { SandboxBuilderModal } from './SandboxBuilderModal';
 import { LaunchDashboard } from './LaunchDashboard';
 import { TestingMenuDrawer } from '../testing/TestingMenuDrawer';
 import {
@@ -171,6 +172,7 @@ export const VaultWorkspaceLayout: React.FC = () => {
   const [isLiveVaultMode, setIsLiveVaultMode] = useState<boolean>(true);
   const [testingMode, setTestingMode] = useState<boolean>(() => loadTestingMode());
   const [isTestingMenuOpen, setIsTestingMenuOpen] = useState<boolean>(false);
+  const [isSandboxBuilderOpen, setIsSandboxBuilderOpen] = useState<boolean>(false);
   const [showControlCenter, setShowControlCenter] = useState<boolean>(true);
   const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
   const [isAdminLoginOpen, setIsAdminLoginOpen] = useState<boolean>(false);
@@ -219,7 +221,9 @@ export const VaultWorkspaceLayout: React.FC = () => {
     window.addEventListener('anymd:open-vault-config', openSettings);
     window.addEventListener('anymd:open-diagnostics', openSettings);
     const openTestingLab = () => setIsTestingMenuOpen(true);
+    const openSandboxBuilder = () => setIsSandboxBuilderOpen(true);
     window.addEventListener('anymd:open-testing-lab', openTestingLab);
+    window.addEventListener('anymd:open-sandbox-builder', openSandboxBuilder);
     window.addEventListener('anymd:files-loaded', onFilesLoaded);
     return () => {
       window.removeEventListener('anymd:open-onboarding', openOnboarding);
@@ -227,6 +231,7 @@ export const VaultWorkspaceLayout: React.FC = () => {
       window.removeEventListener('anymd:open-vault-config', openSettings);
       window.removeEventListener('anymd:open-diagnostics', openSettings);
       window.removeEventListener('anymd:open-testing-lab', openTestingLab);
+      window.removeEventListener('anymd:open-sandbox-builder', openSandboxBuilder);
       window.removeEventListener('anymd:files-loaded', onFilesLoaded);
     };
   }, []);
@@ -1034,6 +1039,13 @@ export const VaultWorkspaceLayout: React.FC = () => {
             </button>
             <button
               type="button"
+              onClick={() => setIsSandboxBuilderOpen(true)}
+              className="rounded border border-emerald-500/50 bg-emerald-950/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-950/50"
+            >
+              Sandbox Builder
+            </button>
+            <button
+              type="button"
               onClick={() => setIsTestingMenuOpen(true)}
               className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
             >
@@ -1064,6 +1076,10 @@ export const VaultWorkspaceLayout: React.FC = () => {
             setLiveVaultFiles([]);
             setIsCleanSlateOpen(false);
           }}
+        />
+        <SandboxBuilderModal
+          isOpen={isSandboxBuilderOpen}
+          onClose={() => setIsSandboxBuilderOpen(false)}
         />
         <TestingMenuDrawer
           isOpen={isTestingMenuOpen}
@@ -2098,6 +2114,13 @@ export const VaultWorkspaceLayout: React.FC = () => {
             </button>
             <button
               type="button"
+              onClick={() => setIsSandboxBuilderOpen(true)}
+              className="rounded border border-emerald-500/50 bg-emerald-950/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-950/50"
+            >
+              Sandbox Builder
+            </button>
+            <button
+              type="button"
               onClick={() => setIsTestingMenuOpen(true)}
               className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
             >
@@ -2128,6 +2151,10 @@ export const VaultWorkspaceLayout: React.FC = () => {
             setLiveVaultFiles([]);
             setIsCleanSlateOpen(false);
           }}
+        />
+        <SandboxBuilderModal
+          isOpen={isSandboxBuilderOpen}
+          onClose={() => setIsSandboxBuilderOpen(false)}
         />
         <TestingMenuDrawer
           isOpen={isTestingMenuOpen}
@@ -2783,6 +2810,13 @@ export const VaultWorkspaceLayout: React.FC = () => {
             </button>
             <button
               type="button"
+              onClick={() => setIsSandboxBuilderOpen(true)}
+              className="rounded border border-emerald-500/50 bg-emerald-950/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-950/50"
+            >
+              Sandbox Builder
+            </button>
+            <button
+              type="button"
               onClick={() => setIsTestingMenuOpen(true)}
               className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
             >
@@ -2813,6 +2847,10 @@ export const VaultWorkspaceLayout: React.FC = () => {
             setLiveVaultFiles([]);
             setIsCleanSlateOpen(false);
           }}
+        />
+        <SandboxBuilderModal
+          isOpen={isSandboxBuilderOpen}
+          onClose={() => setIsSandboxBuilderOpen(false)}
         />
         <TestingMenuDrawer
           isOpen={isTestingMenuOpen}
@@ -3328,6 +3366,13 @@ export const VaultWorkspaceLayout: React.FC = () => {
             </button>
             <button
               type="button"
+              onClick={() => setIsSandboxBuilderOpen(true)}
+              className="rounded border border-emerald-500/50 bg-emerald-950/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-950/50"
+            >
+              Sandbox Builder
+            </button>
+            <button
+              type="button"
               onClick={() => setIsTestingMenuOpen(true)}
               className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
             >
@@ -3358,6 +3403,10 @@ export const VaultWorkspaceLayout: React.FC = () => {
             setLiveVaultFiles([]);
             setIsCleanSlateOpen(false);
           }}
+        />
+        <SandboxBuilderModal
+          isOpen={isSandboxBuilderOpen}
+          onClose={() => setIsSandboxBuilderOpen(false)}
         />
         <TestingMenuDrawer
           isOpen={isTestingMenuOpen}
@@ -3586,6 +3635,13 @@ export const VaultWorkspaceLayout: React.FC = () => {
             </button>
             <button
               type="button"
+              onClick={() => setIsSandboxBuilderOpen(true)}
+              className="rounded border border-emerald-500/50 bg-emerald-950/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-950/50"
+            >
+              Sandbox Builder
+            </button>
+            <button
+              type="button"
               onClick={() => setIsTestingMenuOpen(true)}
               className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
             >
@@ -3616,6 +3672,10 @@ export const VaultWorkspaceLayout: React.FC = () => {
             setLiveVaultFiles([]);
             setIsCleanSlateOpen(false);
           }}
+        />
+        <SandboxBuilderModal
+          isOpen={isSandboxBuilderOpen}
+          onClose={() => setIsSandboxBuilderOpen(false)}
         />
         <TestingMenuDrawer
           isOpen={isTestingMenuOpen}
@@ -3831,6 +3891,13 @@ export const VaultWorkspaceLayout: React.FC = () => {
             </button>
             <button
               type="button"
+              onClick={() => setIsSandboxBuilderOpen(true)}
+              className="rounded border border-emerald-500/50 bg-emerald-950/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-950/50"
+            >
+              Sandbox Builder
+            </button>
+            <button
+              type="button"
               onClick={() => setIsTestingMenuOpen(true)}
               className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
             >
@@ -3861,6 +3928,10 @@ export const VaultWorkspaceLayout: React.FC = () => {
             setLiveVaultFiles([]);
             setIsCleanSlateOpen(false);
           }}
+        />
+        <SandboxBuilderModal
+          isOpen={isSandboxBuilderOpen}
+          onClose={() => setIsSandboxBuilderOpen(false)}
         />
         <TestingMenuDrawer
           isOpen={isTestingMenuOpen}

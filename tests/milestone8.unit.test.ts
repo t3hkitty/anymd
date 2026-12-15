@@ -103,6 +103,11 @@ import {
   importKeypairBundleJson,
 } from '../src/security/remoteAdminAuth';
 import {
+  SANDBOX_PRESETS,
+  generateSandboxDbForPreset,
+  previewSandboxRoleAccess,
+} from '../src/testing/sandboxBuilderEngine';
+import {
   validateAndRunSandboxedExtension,
   saveExtensionWithBak,
   rollbackExtensionCode,
@@ -1707,5 +1712,31 @@ pass = super-secret-pass
     const bundle = exportKeypairBundleJson(kp);
     const imported = importKeypairBundleJson(bundle);
     expect(imported?.pubkey).toBe(kp.pubkey);
+  });
+
+  it('generates linked Sandbox Builder DBs (>0 records), enforces unlinked 0 R/0 RW warning, and renders bunny/suit visuals', () => {
+    const tp = generateSandboxDbForPreset('tp_roll');
+    expect(tp.ok).toBe(true);
+    expect(tp.dbName).toBe('sandbox-tp_roll');
+    expect(tp.records.length).toBeGreaterThan(0);
+
+    const unlinkedBlocked = generateSandboxDbForPreset('unlinked_demo', { generateAnyway: false, funIcons: true });
+    expect(unlinkedBlocked.ok).toBe(false);
+    expect(unlinkedBlocked.warning).toContain('no R/RW privileges');
+
+    const unlinkedBunny = generateSandboxDbForPreset('unlinked_demo', { generateAnyway: true, funIcons: true });
+    expect(unlinkedBunny.ok).toBe(true);
+    expect(unlinkedBunny.records.length).toBe(0);
+    expect(unlinkedBunny.visual?.mode).toBe('bunny');
+    expect(unlinkedBunny.visual?.frames.length).toBeGreaterThanOrEqual(3);
+    expect(unlinkedBunny.visual?.frames.join('\n')).toContain('🥚');
+
+    const unlinkedSuit = generateSandboxDbForPreset('unlinked_demo', { generateAnyway: true, funIcons: false });
+    expect(unlinkedSuit.visual?.mode).toBe('suit');
+    expect(unlinkedSuit.visual?.badge).toBe('403 No R/RW Privileges Assigned');
+
+    const auditPreset = SANDBOX_PRESETS.find((p) => p.id === 'creator_and_it')!;
+    expect(previewSandboxRoleAccess(auditPreset, 'staff').privateNotesPreview).toBe('[REDACTED]');
+    expect(previewSandboxRoleAccess(auditPreset, 'creator').privateNotesPreview).toBe('CREATOR_IT_ONLY');
   });
 });
