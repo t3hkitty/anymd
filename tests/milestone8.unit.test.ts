@@ -78,7 +78,12 @@ import {
   normalizeGithubPagesUrl,
   isValidGithubPagesUrl,
   buildGithubLaunchUrl,
+  isClientIpAllowed,
 } from '../src/security/serverConfig';
+import {
+  DEFAULT_FOLDER_ACL_CONFIG,
+  evaluateFolderAccess,
+} from '../src/security/folderAclPolicy';
 import {
   SANDBOX_DEMO_RECORDS,
   graduateSandboxPurgeDemoOnly,
@@ -1352,8 +1357,10 @@ describe('Milestone 8 Unit Tests', () => {
     expect(DEFAULT_SERVER_CONFIG).toEqual({
       bind_address: '127.0.0.1',
       port: 4173,
-      always_open_github: true,
+      always_open_github: false,
       github_pages_url: DEFAULT_GITHUB_PAGES_URL,
+      headless_server_mode: false,
+      lan_only_no_cloud: false,
     });
     expect(isValidGithubPagesUrl('https://myfork.github.io/anymd')).toBe(true);
     expect(normalizeGithubPagesUrl('https://myfork.github.io/anymd')).toBe(
@@ -1513,5 +1520,25 @@ pass = super-secret-pass
     expect(loadTestingMode()).toBe(true);
     saveOnboardingDontShow(true);
     expect(loadOnboardingDontShow()).toBe(true);
+  });
+
+  it('enforces LAN-Only Strict Mode RFC1918 IP filtering and accounting_client folder locks (403 on traversal/other folders)', () => {
+    expect(isClientIpAllowed('127.0.0.1', true)).toBe(true);
+    expect(isClientIpAllowed('192.168.1.42', true)).toBe(true);
+    expect(isClientIpAllowed('10.0.0.5', true)).toBe(true);
+    expect(isClientIpAllowed('203.0.113.42', true)).toBe(false);
+    expect(isClientIpAllowed('203.0.113.42', false)).toBe(true);
+
+    const ok = evaluateFolderAccess('accounting_client', 'accounting/ledger.yaml', DEFAULT_FOLDER_ACL_CONFIG);
+    expect(ok.allowed).toBe(true);
+    expect(ok.statusCode).toBe(200);
+
+    const traversal = evaluateFolderAccess('accounting_client', '../inventory/stock.yaml', DEFAULT_FOLDER_ACL_CONFIG);
+    expect(traversal.allowed).toBe(false);
+    expect(traversal.statusCode).toBe(403);
+
+    const otherFolder = evaluateFolderAccess('accounting_client', 'general/notes.md', DEFAULT_FOLDER_ACL_CONFIG);
+    expect(otherFolder.allowed).toBe(false);
+    expect(otherFolder.statusCode).toBe(403);
   });
 });

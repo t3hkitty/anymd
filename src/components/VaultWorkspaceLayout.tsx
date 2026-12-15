@@ -5,6 +5,7 @@ import {
   probeServerEndpoint,
 } from '../security/serverConfig';
 import { CleanSlateOnboardingModal } from './CleanSlateOnboardingModal';
+import { LaunchDashboard } from './LaunchDashboard';
 import { TestingMenuDrawer } from '../testing/TestingMenuDrawer';
 import {
   loadTestingMode,
@@ -168,6 +169,7 @@ export const VaultWorkspaceLayout: React.FC = () => {
   const [isLiveVaultMode, setIsLiveVaultMode] = useState<boolean>(true);
   const [testingMode, setTestingMode] = useState<boolean>(() => loadTestingMode());
   const [isTestingMenuOpen, setIsTestingMenuOpen] = useState<boolean>(false);
+  const [showControlCenter, setShowControlCenter] = useState<boolean>(true);
   const [isCleanSlateOpen, setIsCleanSlateOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return !loadTestingMode() && !loadOnboardingDontShow();
@@ -992,6 +994,13 @@ export const VaultWorkspaceLayout: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setShowControlCenter((v) => !v)}
+              className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+            >
+              {showControlCenter ? 'Hide Control Center' : 'Control Center'}
+            </button>
+            <button
+              type="button"
               onClick={() => setIsTestingMenuOpen(true)}
               className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
             >
@@ -1028,6 +1037,16 @@ export const VaultWorkspaceLayout: React.FC = () => {
             }
           }}
         />
+        {showControlCenter && (
+          <LaunchDashboard
+            recentVaults={[
+              { id: 'anymd-local', name: 'Local Sandbox (Zero-Cloud)', origin: 'anymd-local' },
+              { id: 'meow-vault', name: 'meow-vault', origin: 'Local / LAN' },
+            ]}
+            onOpenVault={() => setShowControlCenter(false)}
+            onOpenCleanSlate={() => setIsCleanSlateOpen(true)}
+          />
+        )}
         {showPagesSplash && (
           <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
             <div className="mx-auto max-w-6xl space-y-2.5">
@@ -2005,6 +2024,13 @@ export const VaultWorkspaceLayout: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setShowControlCenter((v) => !v)}
+              className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+            >
+              {showControlCenter ? 'Hide Control Center' : 'Control Center'}
+            </button>
+            <button
+              type="button"
               onClick={() => setIsTestingMenuOpen(true)}
               className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
             >
@@ -2041,6 +2067,16 @@ export const VaultWorkspaceLayout: React.FC = () => {
             }
           }}
         />
+        {showControlCenter && (
+          <LaunchDashboard
+            recentVaults={[
+              { id: 'anymd-local', name: 'Local Sandbox (Zero-Cloud)', origin: 'anymd-local' },
+              { id: 'meow-vault', name: 'meow-vault', origin: 'Local / LAN' },
+            ]}
+            onOpenVault={() => setShowControlCenter(false)}
+            onOpenCleanSlate={() => setIsCleanSlateOpen(true)}
+          />
+        )}
         {showPagesSplash && (
           <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
             <div className="mx-auto max-w-6xl space-y-2.5">
@@ -2639,6 +2675,13 @@ export const VaultWorkspaceLayout: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setShowControlCenter((v) => !v)}
+              className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+            >
+              {showControlCenter ? 'Hide Control Center' : 'Control Center'}
+            </button>
+            <button
+              type="button"
               onClick={() => setIsTestingMenuOpen(true)}
               className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
             >
@@ -2675,6 +2718,16 @@ export const VaultWorkspaceLayout: React.FC = () => {
             }
           }}
         />
+        {showControlCenter && (
+          <LaunchDashboard
+            recentVaults={[
+              { id: 'anymd-local', name: 'Local Sandbox (Zero-Cloud)', origin: 'anymd-local' },
+              { id: 'meow-vault', name: 'meow-vault', origin: 'Local / LAN' },
+            ]}
+            onOpenVault={() => setShowControlCenter(false)}
+            onOpenCleanSlate={() => setIsCleanSlateOpen(true)}
+          />
+        )}
         {showPagesSplash && (
           <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
             <div className="mx-auto max-w-6xl space-y-2.5">
@@ -3133,6 +3186,13 @@ export const VaultWorkspaceLayout: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setShowControlCenter((v) => !v)}
+              className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+            >
+              {showControlCenter ? 'Hide Control Center' : 'Control Center'}
+            </button>
+            <button
+              type="button"
               onClick={() => setIsTestingMenuOpen(true)}
               className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
             >
@@ -3169,6 +3229,16 @@ export const VaultWorkspaceLayout: React.FC = () => {
             }
           }}
         />
+        {showControlCenter && (
+          <LaunchDashboard
+            recentVaults={[
+              { id: 'anymd-local', name: 'Local Sandbox (Zero-Cloud)', origin: 'anymd-local' },
+              { id: 'meow-vault', name: 'meow-vault', origin: 'Local / LAN' },
+            ]}
+            onOpenVault={() => setShowControlCenter(false)}
+            onOpenCleanSlate={() => setIsCleanSlateOpen(true)}
+          />
+        )}
         {showPagesSplash && (
           <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
             <div className="mx-auto max-w-6xl space-y-2.5">
@@ -3340,6 +3410,13 @@ export const VaultWorkspaceLayout: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setShowControlCenter((v) => !v)}
+              className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+            >
+              {showControlCenter ? 'Hide Control Center' : 'Control Center'}
+            </button>
+            <button
+              type="button"
               onClick={() => setIsTestingMenuOpen(true)}
               className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
             >
@@ -3376,6 +3453,16 @@ export const VaultWorkspaceLayout: React.FC = () => {
             }
           }}
         />
+        {showControlCenter && (
+          <LaunchDashboard
+            recentVaults={[
+              { id: 'anymd-local', name: 'Local Sandbox (Zero-Cloud)', origin: 'anymd-local' },
+              { id: 'meow-vault', name: 'meow-vault', origin: 'Local / LAN' },
+            ]}
+            onOpenVault={() => setShowControlCenter(false)}
+            onOpenCleanSlate={() => setIsCleanSlateOpen(true)}
+          />
+        )}
         {showPagesSplash && (
           <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
             <div className="mx-auto max-w-6xl space-y-2.5">
@@ -3534,6 +3621,13 @@ export const VaultWorkspaceLayout: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setShowControlCenter((v) => !v)}
+              className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+            >
+              {showControlCenter ? 'Hide Control Center' : 'Control Center'}
+            </button>
+            <button
+              type="button"
               onClick={() => setIsTestingMenuOpen(true)}
               className="rounded border border-[#8B5CF6]/50 bg-[#151221] px-2.5 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
             >
@@ -3570,6 +3664,16 @@ export const VaultWorkspaceLayout: React.FC = () => {
             }
           }}
         />
+        {showControlCenter && (
+          <LaunchDashboard
+            recentVaults={[
+              { id: 'anymd-local', name: 'Local Sandbox (Zero-Cloud)', origin: 'anymd-local' },
+              { id: 'meow-vault', name: 'meow-vault', origin: 'Local / LAN' },
+            ]}
+            onOpenVault={() => setShowControlCenter(false)}
+            onOpenCleanSlate={() => setIsCleanSlateOpen(true)}
+          />
+        )}
         {showPagesSplash && (
           <div className="border-b border-[#8B5CF6]/40 bg-[#151221] px-4 py-3 text-slate-100">
             <div className="mx-auto max-w-6xl space-y-2.5">

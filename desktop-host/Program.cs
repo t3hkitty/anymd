@@ -129,7 +129,7 @@ namespace AnymdHost
             try
             {
                 string progId = null;
-                using (var ucKey = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice", false))
+                using (var ucKey = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", false))
                 {
                     if (ucKey != null) progId = ucKey.GetValue("ProgId") as string;
                 }
@@ -141,36 +141,19 @@ namespace AnymdHost
                         if (!string.IsNullOrEmpty(cmd))
                         {
                             string exe = null;
-                            string args = null;
                             if (cmd.StartsWith("\""))
                             {
                                 int endQuote = cmd.IndexOf('"', 1);
-                                if (endQuote > 1)
-                                {
-                                    exe = cmd.Substring(1, endQuote - 1);
-                                    args = cmd.Substring(endQuote + 1).Trim();
-                                }
+                                if (endQuote > 1) exe = cmd.Substring(1, endQuote - 1);
                             }
                             else
                             {
                                 int spaceIdx = cmd.IndexOf(' ');
-                                if (spaceIdx > 0)
-                                {
-                                    exe = cmd.Substring(0, spaceIdx);
-                                    args = cmd.Substring(spaceIdx + 1).Trim();
-                                }
-                                else
-                                {
-                                    exe = cmd;
-                                    args = "";
-                                }
+                                exe = spaceIdx > 0 ? cmd.Substring(0, spaceIdx) : cmd;
                             }
-                            if (!string.IsNullOrEmpty(exe))
+                            if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
                             {
-                                string finalArgs = args.Contains("%1")
-                                    ? args.Replace("%1", url)
-                                    : (string.IsNullOrEmpty(args) ? "\"" + url + "\"" : args + " \"" + url + "\"");
-                                Process.Start(new ProcessStartInfo(exe, finalArgs) { UseShellExecute = false });
+                                Process.Start(new ProcessStartInfo(exe, "\"" + url + "\"") { UseShellExecute = false });
                                 return;
                             }
                         }
@@ -178,13 +161,32 @@ namespace AnymdHost
                 }
             }
             catch { }
-            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+
+            try
+            {
+                using (var ffKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\firefox.exe", false))
+                {
+                    string ffPath = ffKey != null ? ffKey.GetValue(null) as string : null;
+                    if (!string.IsNullOrEmpty(ffPath) && File.Exists(ffPath))
+                    {
+                        Process.Start(new ProcessStartInfo(ffPath, "\"" + url + "\"") { UseShellExecute = false });
+                        return;
+                    }
+                }
+            }
             catch { }
+
+            string defaultFirefox = @"C:\Program Files\Mozilla Firefox\firefox.exe";
+            if (File.Exists(defaultFirefox))
+            {
+                try { Process.Start(new ProcessStartInfo(defaultFirefox, "\"" + url + "\"") { UseShellExecute = false }); }
+                catch { }
+            }
         }
 
         private static void ReadLocalServerSettings(out bool alwaysOpenGithub, out string githubPagesUrl)
         {
-            alwaysOpenGithub = true;
+            alwaysOpenGithub = false;
             githubPagesUrl = "https://t3hkitty.github.io/anymd/";
             string[] candidates = new string[]
             {

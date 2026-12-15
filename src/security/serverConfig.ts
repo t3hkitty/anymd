@@ -7,14 +7,18 @@ export interface ServerNetworkConfig {
   port: number;
   always_open_github?: boolean;
   github_pages_url?: string;
+  headless_server_mode?: boolean;
+  lan_only_no_cloud?: boolean;
 }
 
 export const SERVER_CONFIG_KEY = 'anymd_server_network_config_v1';
 export const DEFAULT_SERVER_CONFIG: ServerNetworkConfig = {
   bind_address: '127.0.0.1',
   port: 4173,
-  always_open_github: true,
+  always_open_github: false,
   github_pages_url: DEFAULT_GITHUB_PAGES_URL,
+  headless_server_mode: false,
+  lan_only_no_cloud: false,
 };
 
 const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
@@ -96,6 +100,26 @@ export function isPrivateIpv4(ip: string): boolean {
   if (a === 127) return true;
   if (a === 100 && b >= 64 && b <= 127) return true;
   return false;
+}
+
+export function isRfc1918OrLoopbackIp(ip: string): boolean {
+  const trimmed = (ip || '').trim();
+  if (trimmed === '::1' || trimmed === 'localhost') return true;
+  const parts = trimmed.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+    return false;
+  }
+  const [a, b] = parts;
+  if (a === 127) return true;
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  return false;
+}
+
+export function isClientIpAllowed(ip: string, lanOnlyNoCloud: boolean): boolean {
+  if (!lanOnlyNoCloud) return true;
+  return isRfc1918OrLoopbackIp(ip);
 }
 
 export function isPublicIpv4(ip: string): boolean {
