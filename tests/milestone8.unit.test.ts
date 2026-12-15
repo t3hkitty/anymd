@@ -1656,6 +1656,7 @@ pass = super-secret-pass
       const html = renderToStaticMarkup(React.createElement(VaultWorkspaceLayout));
       expect(html).toContain('Admin Login');
       expect(html).toContain('anyMD Control Center Dashboard');
+      expect(html).not.toContain('Clean-Slate Onboarding &amp; Backup');
     } finally {
       (globalThis as Record<string, unknown>).localStorage = prevStorage;
     }

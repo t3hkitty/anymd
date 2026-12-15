@@ -174,10 +174,7 @@ export const VaultWorkspaceLayout: React.FC = () => {
   const [showControlCenter, setShowControlCenter] = useState<boolean>(true);
   const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
   const [isAdminLoginOpen, setIsAdminLoginOpen] = useState<boolean>(false);
-  const [isCleanSlateOpen, setIsCleanSlateOpen] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return !loadTestingMode() && !loadOnboardingDontShow();
-  });
+  const [isCleanSlateOpen, setIsCleanSlateOpen] = useState<boolean>(false);
   const [showPagesSplash, setShowPagesSplash] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return !loadTestingMode() && window.location.hostname.endsWith('.github.io');

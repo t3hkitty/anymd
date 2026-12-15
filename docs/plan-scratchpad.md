@@ -2408,3 +2408,7 @@
 - Added `SavedLocalKeypair`, `generateAutoOperatorKeypair`, `exportKeypairBundleJson`, and `importKeypairBundleJson` in `src/security/remoteAdminAuth.ts`.
 - Updated `src/components/AdminLoginModal.tsx` to auto-fetch `/api/admin/state`, hide manual Keypair ID / PIN inputs during local FTS (`Claim First Admin on This Machine`), show remote unclaimed notice when `!claim_allowed`, and provide a **Saved Local Keypairs** dropdown + **Copy / Export Keypair Bundle** + **Import Keypair** for returning/remote admins.
 - Added **Admin Setup: Claim This Host (`<os_user> @ <hostname>`)** directly inside `src/components/CleanSlateOnboardingModal.tsx`.
+
+## 20261215-1212 (Pacific Time) — Unify Duplicate Onboarding Modals on Refresh
+- Stopped `CleanSlateOnboardingModal` from auto-opening on boot/refresh in `src/components/VaultWorkspaceLayout.tsx` (`isCleanSlateOpen` defaults to `false`; opens only on explicit user click).
+- Unified `Continue with Existing Data`, `Don't show again`, `Admin Setup: Claim This Host`, and `Export All Data (.zip)` / `Import Data / LAN Testing Bundle (.zip)` / `Download LAN Testing Bundle (.zip)` inside `src/components/OnboardingModal.tsx`.

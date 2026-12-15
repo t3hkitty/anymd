@@ -1,5 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, RefreshCw, Settings, Table, LayoutGrid, FolderOpen, HardDrive, Radio, FileText } from 'lucide-react';
+import { generateAutoOperatorKeypair } from '../security/remoteAdminAuth';
+import {
+  buildLanTestingBundleZip,
+  exportAllLocalDataZip,
+  formatBackupZipFilename,
+  importZipBackupOrLanBundle,
+} from '../testing/lanTestingBundle';
+import {
+  loadOnboardingDontShow,
+  saveOnboardingDontShow,
+} from '../testing/localCacheScaleEngine';
 import type { PluginId } from '../types/plugins';
 import {
   loadStickyPrefs,
@@ -353,6 +364,90 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
         </div>
 
         {/* View Mode Selector */}
+        <div className="mt-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/25 p-2.5 text-xs">
+            <label className="flex cursor-pointer items-center gap-2 text-slate-200">
+              <input
+                type="checkbox"
+                defaultChecked={loadOnboardingDontShow()}
+                onChange={(e) => saveOnboardingDontShow(e.target.checked)}
+                className="accent-[#8B5CF6]"
+              />
+              <span>Don&apos;t show again</span>
+            </label>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-bold text-white hover:bg-emerald-500"
+            >
+              Continue with Existing Data
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={async () => {
+                const bytes = await exportAllLocalDataZip();
+                const blob = new Blob([bytes as unknown as BlobPart], { type: 'application/zip' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = formatBackupZipFilename();
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="rounded border border-[#8B5CF6]/50 bg-[#0d0b14] px-2.5 py-1 font-semibold text-[#C4B5FD]"
+            >
+              Export All Data (.zip)
+            </button>
+            <label className="cursor-pointer rounded border border-[#8B5CF6]/50 bg-[#0d0b14] px-2.5 py-1 font-semibold text-[#C4B5FD]">
+              Import Data / LAN Testing Bundle (.zip)
+              <input
+                type="file"
+                accept=".zip"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  await importZipBackupOrLanBundle(await file.arrayBuffer());
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={async () => {
+                const bytes = await buildLanTestingBundleZip();
+                const blob = new Blob([bytes as unknown as BlobPart], { type: 'application/zip' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'anymd-lan-testing-bundle.zip';
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="rounded border border-emerald-500/40 bg-emerald-950/30 px-2.5 py-1 font-semibold text-emerald-200"
+            >
+              Download LAN Testing Bundle (.zip)
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await fetch('/api/admin/state').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+                if (res?.fts_required && res?.claim_allowed) {
+                  const kp = generateAutoOperatorKeypair(res.hostname || 'localhost', res.os_user || 'operator', 'creator');
+                  await fetch('/api/admin/fts-claim', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ pubkey: kp.pubkey, fts_claim_token: res.fts_claim_token || '' }),
+                  });
+                }
+              }}
+              className="rounded border border-amber-500/50 bg-amber-950/30 px-2.5 py-1 font-semibold text-amber-200"
+            >
+              Admin Setup: Claim This Host
+            </button>
+          </div>
+        </div>
         <section className="mt-5">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-[#C4B5FD]">
             1. View Mode (Spreadsheet Default)
