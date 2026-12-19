@@ -1,5 +1,19 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { FolderOpen, FileText, Settings, Sparkles, Archive, Layers, Table, BookOpen, RefreshCw } from 'lucide-react';
+import { DatabasePowerBar } from './DatabasePowerBar';
+import { FractalShardIndex, createFractalEntry } from '../core/fractalIndex';
+import { formatRecordUri } from '../core/recordAddress';
+import { AnyMDQueryTranslator, type SortDirection } from '../translators/query_translator';
+import {
+  listAllViewPresets,
+  loadActivePresetId,
+  loadUiComplexity,
+  saveActivePresetId,
+  saveCustomPreset,
+  saveUiComplexity,
+  type UiComplexityMode,
+  type ViewPreset,
+} from '../core/viewPresets';
 import {
   pickVaultFolder,
   readFilesFromInputList,
@@ -123,6 +137,12 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [extFilter, setExtFilter] = useState('all');
+  const [uiComplexity, setUiComplexity] = useState<UiComplexityMode>(() => loadUiComplexity());
+  const [viewPresets, setViewPresets] = useState<ViewPreset[]>(() => listAllViewPresets());
+  const [activePresetId, setActivePresetId] = useState<string>(() => loadActivePresetId());
+  const [powerQuery, setPowerQuery] = useState('');
+  const [sortField, setSortField] = useState('title');
+  const [sortDirection, setSortDirection] = useState<SortDirection>('ASC');
   const [sqlBanner, setSqlBanner] = useState<string | null>(null);
   const [sidecarMode, setSidecarMode] = useState<SidecarStorageMode>(() =>
     loadSidecarStorageMode()
@@ -326,18 +346,82 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
     setIsDirty(false);
   }, [selectedFile?.relativePath]);
 
-  const filteredFiles = scopedFiles.filter((f) => {
-    const ext = f.ext || getFileExtension(f.name);
-    if (extFilter !== 'all' && ext !== extFilter) return false;
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      return (
-        f.name.toLowerCase().includes(q) ||
-        f.relativePath.toLowerCase().includes(q)
-      );
+  const queryTranslator = useMemo(() => new AnyMDQueryTranslator(), []);
+
+  const fractalStats = useMemo(() => {
+    if (scopedFiles.length === 0) return null;
+    const idx = new FractalShardIndex({ splitThreshold: 64 });
+    idx.rebuild(
+      scopedFiles.map((f) =>
+        createFractalEntry({
+          id: f.relativePath,
+          relPath: f.relativePath,
+          mtimeMs: f.lastModified || 0,
+          sizeBytes: f.size || 0,
+          primaryTag: f.ext || getFileExtension(f.name) || 'file',
+        })
+      )
+    );
+    return idx.getStats();
+  }, [scopedFiles]);
+
+  const { filteredFiles, powerQueryError } = useMemo(() => {
+    const base = scopedFiles.filter((f) => {
+      const ext = f.ext || getFileExtension(f.name);
+      if (extFilter !== 'all' && ext !== extFilter) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        return (
+          f.name.toLowerCase().includes(q) ||
+          f.relativePath.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+
+    const trimmedPower = powerQuery.trim();
+    const recordRows = base.map((f) => {
+      const parsed = parseYamlFrontmatter(f.content || '');
+      return {
+        __file: f,
+        name: f.name,
+        title: String(parsed.metadata.title ?? f.name),
+        status: String(parsed.metadata.status ?? 'active'),
+        tags: Array.isArray(parsed.metadata.tags) ? parsed.metadata.tags.map(String) : [],
+        ext: f.ext || getFileExtension(f.name),
+        relativePath: f.relativePath,
+        sizeBytes: f.size || 0,
+        lastModified: f.lastModified || 0,
+        isAnymdDb: Boolean(f.isAnymdDb),
+      };
+    });
+
+    const fullQuery = trimmedPower
+      ? /order\s+by/i.test(trimmedPower)
+        ? trimmedPower
+        : `${trimmedPower} ORDER BY ${sortField} ${sortDirection}`
+      : `ORDER BY ${sortField} ${sortDirection}`;
+
+    try {
+      const result = queryTranslator.queryRecords(recordRows, fullQuery);
+      return {
+        filteredFiles: result.rows.map((r) => r.__file as PickedVaultFile).filter(Boolean),
+        powerQueryError: null as string | null,
+      };
+    } catch (err) {
+      return {
+        filteredFiles: base,
+        powerQueryError: err instanceof Error ? err.message : 'Invalid query',
+      };
     }
-    return true;
-  });
+  }, [scopedFiles, extFilter, searchQuery, powerQuery, sortField, sortDirection, queryTranslator]);
+
+  const selectedRecordUri = selectedFile
+    ? formatRecordUri({
+        vault: chosenFolderLabel || 'local',
+        relPath: selectedFile.relativePath,
+      })
+    : null;
 
   const selectFileForEdit = (file: PickedVaultFile) => {
     setSelectedPath(file.relativePath);
@@ -1725,6 +1809,54 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
               </div>
             ) : (
               <div className="space-y-3">
+                <DatabasePowerBar
+                  complexity={uiComplexity}
+                  onComplexityChange={(next) => {
+                    setUiComplexity(next);
+                    saveUiComplexity(next);
+                  }}
+                  presets={viewPresets}
+                  activePresetId={activePresetId}
+                  onSelectPreset={(preset) => {
+                    setActivePresetId(preset.id);
+                    saveActivePresetId(preset.id);
+                    setPowerQuery(preset.filterQuery);
+                    if (preset.sortBy[0]) {
+                      setSortField(preset.sortBy[0].field);
+                      setSortDirection(preset.sortBy[0].direction);
+                    }
+                  }}
+                  onSavePreset={(label, query, sf, sd) => {
+                    const id = `custom-${Date.now().toString(36)}`;
+                    saveCustomPreset({
+                      id,
+                      label,
+                      description: query || 'Custom saved view',
+                      pinned: true,
+                      layout: 'spreadsheet',
+                      density: 'comfortable',
+                      columns: ['title', 'status', 'ext', 'tags', 'sizeBytes'],
+                      filterQuery: query,
+                      sortBy: [{ field: sf, direction: sd }],
+                    });
+                    setViewPresets(listAllViewPresets());
+                    setActivePresetId(id);
+                    saveActivePresetId(id);
+                  }}
+                  powerQuery={powerQuery}
+                  onPowerQueryChange={setPowerQuery}
+                  powerQueryError={powerQueryError}
+                  sortField={sortField}
+                  sortDirection={sortDirection}
+                  onSortChange={(f, d) => {
+                    setSortField(f);
+                    setSortDirection(d);
+                  }}
+                  fractalStats={fractalStats}
+                  selectedRecordUri={selectedRecordUri}
+                  matchedCount={filteredFiles.length}
+                  totalCount={scopedFiles.length}
+                />
                 {/* DB Toolbar: Search, Ext Filter, SQL Import & Crying-Face Export */}
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#8B5CF6]/30 bg-[#0F0D24] px-3 py-2 text-xs">
                   <div className="flex flex-wrap items-center gap-2">

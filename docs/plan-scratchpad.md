@@ -2416,3 +2416,114 @@
 ## 20261215-1231 (Pacific Time) — Guided Sandbox Builder & Unassigned Vault Fix
 - Created `src/testing/sandboxBuilderEngine.ts` and `src/components/SandboxBuilderModal.tsx`: 3-step guided Sandbox Builder (`Pick Extension / Plugin` -> `Review & Toggle Permissions` -> `Generate Sample DB & Inspect`) with linked presets (`tp_roll`, `chronoshrimp`, `duct_tape`, `yield_calculator`, `creator_and_it`, `vaultr`, `anyzip`, `kittlibr`), `unlinked_demo` (`0 R / 0 RW` warning + multi-frame ASCII flower-egg bunny animation / Suit Mode `403 No R/RW Privileges Assigned` fallback), and live role permission preview.
 - Updated `src/components/LiveVaultWorkspace.tsx` (`Unassigned Vault (No Folder Selected)` + `+ Name / Create Vault` + `Sandbox Builder` in `VAULTS` dropdown) and `src/components/VaultWorkspaceLayout.tsx`.
+
+
+---
+
+## `20261216-1559` (Pacific Time) — `Cliffi / Shakespeare's Blotter` & `@anymd/scout` Wiring
+- **Scaffolded `C:\Scripts\anymd\src\extensions\cliffi\`:**
+  - `contracts.ts`: Defined `CliffiDraftSpan`, `CliffiStanzaFragment`, `CliffiDraftRecord`, `CliffiGutterDecodeRequest`, `CliffiGutterAnnotation`, `CliffiSidecarPatch`, and `CliffiExtensionState`.
+  - `index.ts`: Implemented `CliffiExtension` (`init`, `enable`, `disable`, `destroy`, `captureDraft`, `extractStanzas`, `decodeGutter`, `buildSidecarPatch`, `exportSidecarYaml`) requiring an initialized `@anymd/scout` `ScoutResearcher` and delegating gutter lookups under `caller: 'cliffi'`.
+- **Tests (`tests/cliffi.test.ts` & `tests/scout.test.ts`):** 6/6 tests passing (3 `@anymd/scout` + 3 `cliffi`).
+
+
+---
+
+## `20261216-1603` (Pacific Time) — Xianxia Sect Hierarchy & `@anymd/anyzip`
+- **Xianxia Sect Hierarchy & ID Conventions (`C:\Scripts\anymd\src\extensions\sectRoles.ts`):**
+  - Roles: `Vault Master` (`VM`), `Elder` (`ELD`), `Librarian` (`LIB`), `Disciple` (`DSC`).
+  - Canonical ID format: `<PREFIX>-<YYYYMMDD-HHMM>-<NNN>` paired with Pacific Time Zettelkasten anchors.
+- **Scaffolded `C:\Scripts\anymd\src\extensions\anyzip\`:**
+  - `contracts.ts` & `index.ts`: `AnyZipExtension` (`inspectMagicBytes` for `PK\x03\x04` + `no_good` quarantine, `packShards` with `<25 MB` splitting and `manifest.yaml`, `SectRole` permission guard, and `plugin_meta.anyzip` YAML export).
+  - `tests/anyzip.test.ts`: Added Vitest coverage for sect roles, magic-byte quarantine, and shard packing.
+
+
+---
+
+## `20261216-1608` (Pacific Time) — `CloudZip` & `AnyZip` v1 + Telemetry
+- **Xianxia Sect Reference:** `Vault Master`, `Elder`, `Librarian`, `Disciple`; `sect:<role>-<slug>`; `slip-YYYYMMDD-HHMM-<realm>`.
+- **`CloudZip` (`C:\Scripts\anymd\src\extensions\cloudzip\`):** Virtual remote `cloudzip://<archiveId>#<entryPath>` with lazy central-directory indexing, targeted `statRemoteEntry`/`readRemoteEntry`, `planRemoteCompaction`, and `plugin_meta.cloudzip` sidecar export.
+- **`AnyZip` v1 (`C:\Scripts\anymd\src\extensions\anyzip\`):** YAML wireframe parser & validator (canvas addresses, sketch-to-color layers, cycle detection), deterministic render-rule evaluator with Maidlibs `{{slot:name|prompt}}` placeholders, `reduceCanvasWireframe`, and `plugin_meta.anyzip` sidecar export.
+- **Verification:** `npm run typecheck` passed; `npx vitest run tests/scout.test.ts tests/cliffi.test.ts tests/cloudzip.test.ts tests/anyzip.test.ts` passed **9/9** tests with size-reduction and `accessTimeMs` telemetry logged.
+
+
+---
+
+## `20261216-1611` (Pacific Time) — `CloudZip` (`AnyMD`) & `AnyZip` (`Vaultr`) Verification
+- **`CloudZip` (`C:\Scripts\anymd\src\extensions\cloudzip\`):** `npm run typecheck` passed; `npx vitest run tests/scout.test.ts tests/cliffi.test.ts tests/cloudzip.test.ts` passed **7/7** tests (`mount: 3300B -> 94B (saved 3206B, 97.2%), accessTimeMs=19.503ms`; `compaction: 3300B -> 420B (saved 2880B, 87.3%), accessTimeMs=0.124ms`).
+- **`AnyZip` (`C:\Scripts\vaultr\extensions\anyzip\`):** `npm run build` + `npm test` passed **54/54** tests.
+
+
+---
+
+## `20261216-1611` (Pacific Time) — `AnyZip` Mandelbrot Fractal-Nesting Hook
+- **Architecture:** Added `fractalDepth`, `maxFractalDepth`, `nestedRef`, `boundaryHints`, and `resolveFractalZoom()` to `C:\Scripts\anymd\src\extensions\anyzip\` (`contracts.ts`, `index.ts`).
+- **Boundary Exploration:** Enables exploring edge/boundary paths (`boundaryHints`) on demand up to `maxFractalDepth` with `CYCLIC_NESTED_REF` cycle guards, avoiding runaway recursion, compute spikes, or laptop heat.
+- **Verification:** `npm run typecheck` passed; `npx vitest run tests/scout.test.ts tests/cliffi.test.ts tests/cloudzip.test.ts tests/anyzip.test.ts` passed **10/10** tests (including `fractal-zoom` and `fractal-cycle-guard` telemetry).
+
+
+---
+
+## `20261216-1618` (Pacific Time) — *Winnie-the-Pooh* (`pg67098-images.epub`) Benchmark
+- **Fixture (Read-Only):** `M:\code-kun\pg67098-images.epub` (`5,039,516` bytes, `.epub`).
+- **Benchmarks (`tests/pooh_benchmark.test.ts`):**
+  - `CloudZip` (`cloudzip://pooh-1926#...`): `mount: 16126336B -> 10632B (saved 16115704B, 99.9%), accessTimeMs=11.312ms | stat=0.063ms | read=3.972ms`; `compaction: 16126336B -> 655135B (saved 15471201B, 95.9%), accessTimeMs=0.228ms`.
+  - `AnyZip`: `parse=0.192ms | validate=0.052ms | reduce: 32752B -> 400B (saved 32352B, 98.8%), accessTimeMs=0.038ms | evaluate=0.152ms | fractalZoom=0.207ms`.
+  - `Cliffi` + `@anymd/scout`: `stanzas=2, capturedAtPt=20261216-1618, accessTimeMs=0.347ms` (`preservedRaw: true`).
+- **Verification:** `npm run typecheck` passed; `npx vitest run tests/scout.test.ts tests/cliffi.test.ts tests/cloudzip.test.ts tests/anyzip.test.ts tests/pooh_benchmark.test.ts` passed **11/11** tests across 5 test files.
+
+
+---
+
+## `20261216-1623` (Pacific Time) — *Winnie-the-Pooh* Real Per-Entry Benchmark (Supersedes `20261216-1618` Estimates)
+- **Fixture (`M:\code-kun\pg67098-images.epub`):** `diskEpubBytes=5039516B`, `totalUncompressedBytes=5174216B`, `images=4947622B` (`4947622B` compressed).
+- **Telemetry (`tests/pooh_benchmark.test.ts`):**
+  - `[Pooh/CloudZip] index-vs-archive`: `indexBytes=10632B` vs `totalUncompressedBytes=5174216B` (TOC/header index only) | `mount=16.577ms` | `stat=0.075ms` | `read=6.506ms`.
+  - `[Pooh/CloudZip] image-prune`: `5174216B -> 72896B` (saved `5101320B`, `98.6%`), `accessTimeMs=0.41ms`.
+  - `[Pooh/AnyZip] wireframe-vs-chapter`: `chapterHtmlBytes=32752B -> wireframeBytes=400B` (saved `32352B`, `98.8%`), `accessTimeMs=0.083ms` | `parse=0.509ms` | `validate=0.103ms` | `evaluate=0.251ms` | `fractalZoom=0.278ms`.
+  - `[Pooh/Cliffi]`: `stanzas=2`, `capturedAtPt=20261216-1623`, `accessTimeMs=0.51ms`.
+
+
+---
+
+## `20261216-1639` (Pacific Time) — Multi-Fixture Benchmark (`multibooks.zip` & `multiformats.zip`)
+- **Fixtures (Read-Only):** `M:\code-kun\multibooks.zip` and `M:\code-kun\multiformats.zip` (`tests/multi_fixture_benchmark.test.ts`, **2/2** tests passing; total 13/13 across `scout`, `cliffi`, `cloudzip`, `anyzip`, `pooh_benchmark`, `multi_fixture_benchmark`).
+- **`MultiFormats` (`multiformats.zip`):** `totalUncompressedBytes=25519699B`, `CloudZip/index-vs-archive`: `indexBytes=262B` | `mount=0.256ms` | `stat=0.014ms` | `read=2.086ms`; `CloudZip/prune`: `25519699B -> 24913267B` (`saved 606432B, 2.4%`), `accessTimeMs=0.157ms`; `AnyZip/wireframe-vs-source`: `32768B -> 381B` (`98.8%`), `accessTimeMs=0.024ms`; `Cliffi`: `stanzas=2, accessTimeMs=0.227ms`.
+
+
+---
+
+## `20261216-1723` (Pacific Time) — `@anymd/scout` → `@anymd/scribe` Rename & `@anymd/intern` Contract
+- **Renamed `src/extensions/scout/` → `src/extensions/scribe/`:**
+  - `ScribeExtension` (`createScribeExtension`, `SCRIBE_EXTENSION_ID = '@anymd/scribe'`, `SCRIBE_WRITER_ID = '@anymd:scribe'`) is 100% offline with zero network/HTTP imports.
+  - Defined `ScribeFetchRequest` ↔ `InternFetchResponse` and `validateInternResponse(req, res)` (rejects empty body, non-2xx, HTML error/challenge pages when expecting `rss`/`atom`/`json`, and invalid JSON).
+- **Scaffolded `src/extensions/intern/index.ts`:**
+  - `runInternFetch(req)` using Node `fetch` with `AbortController` timeout and `maxBytes` cap (zero vault write logic).
+- **Verification:** `npm run typecheck` passed; `npx vitest run tests/scribe.test.ts tests/cliffi.test.ts tests/cloudzip.test.ts tests/anyzip.test.ts tests/pooh_benchmark.test.ts tests/multi_fixture_benchmark.test.ts` passed **13/13** tests across 6 test files.
+
+
+---
+
+## `20261216-1734` (Pacific Time) — Scribe Triage Workflow & `discover-ux-pack`
+- **`src/extensions/scribe/triage-builder.ts`:** Implemented `buildTriagePacket()` (`HOLD_FOR_TRIAGE`, `writeLocked: true`, `detectedFileType`, deduplicated `candidateTitles`, `headerHints` domain extraction, `suspectedPaths`).
+- **`tests/scribe_triage.test.ts`:** Verified `validateInternResponse()`, `buildTriagePacket()`, and `buildMissingEntryReport()` (`PROBABLY_TRASHED`, `CHECK_RECYCLE_BIN`).
+- **`C:\Scripts\google-suite-lsposed\`:** Added `discover-ux-pack` (6 sub-toggles + `dscvr` RSS 2.0 / Markdown emitter) to `mods-catalog.json` and `GoogleAppMod.kt`.
+- **Verification:** `npm run typecheck` passed; `npx vitest run tests/scribe.test.ts tests/scribe_triage.test.ts tests/cliffi.test.ts` passed **8/8** tests across 3 test files.
+
+
+---
+
+## `20261219-1001` (Pacific Time) — 10-Milestone Local-Only Database Upgrade (`M1`–`M10`)
+- **Spec:** `docs/ANYMD_10_MILESTONES_SPEC.md`
+- **Modules Built / Upgraded:**
+  - `M1`: `src/core/fractalIndex.ts`, `src/core/shard_indexer.ts` (3D Morton Z-order, 2D Hilbert curve, self-similar quadtree shards, golden-ratio compaction tiers, deterministic Merkle root hashes).
+  - `M2`: `src/core/searchEngine.ts` (local inverted token index, BM25-lite ranking with title boost, trigram fuzzy fallback, field/size/recency/phrase/negation filters).
+  - `M3`: `src/translators/query_translator.ts`, `src/core/recordAddress.ts` (recursive-descent SQL/boolean AST compiler with `GROUP BY`/aggregates/`ORDER BY`/`LIMIT`, unified `anymd://` + `@row` + `@id` + `A1`/range addressing).
+  - `M4`: `src/core/relationsAndFormulas.ts` (reverse backlink graph, FK/wikilink/cycle integrity check, INNER/LEFT hash joins, zero-`eval()` sandboxed formula evaluator).
+  - `M5`: `src/core/atomicJournal.ts`, `src/core/sidecar_store.ts` (WAL redo journal, OCC checksum rejection, crash recovery replay, snapshot restore, deterministic Bloom filter).
+  - `M6`: `src/security/adminEngine.ts` (declarative constraint validator, dry-run migration planner, hash-chained tamper-evident audit log with `[REDACTED]` scrubbing, Pillar V-safe vault health report).
+  - `M7`: `src/core/viewPresets.ts` (5 curated starter presets, `Basic`/`Power` complexity toggle, conditional accents, validated JSON preset export/import).
+  - `M8`: `src/anymd-core/extensibilityV2.ts` (capability-gated custom query operators, formula UDFs, cell formatters, error-isolated hook runner, `describeExtensions()`).
+  - `M9`: `src/components/DatabasePowerBar.tsx` wired into `src/components/LiveVaultWorkspace.tsx` (calm Basic mode; expanded Power mode with SQL query, multi-field sorting, fractal shard telemetry, `anymd://` copy chip).
+  - `M10`: `tests/milestones_m1_m5.test.ts`, `tests/milestones_m6_m9.test.ts`, `scripts/installers/*` (`anymd-local-server.mjs`, `install-windows.ps1`, `install-linux.sh`, `install-macos.sh`), modernized `.github/workflows/release_builds.yml`, rebuilt `release/anyMD-win-x64.exe` (`446464` bytes), and `release/SHA256SUMS.txt`.
+- **Verification:** `npm run typecheck` **PASS**, `npm run lint` **PASS** (345 files), `vitest run` **88/88 PASS** (10k-record query in `13ms`), `vite build` **PASS**, `anymd-local-server.mjs` smoke test **PASS** (`200` / `nosniff` / `403` traversal block), WSL `bash -n` **PASS**.
