@@ -330,6 +330,36 @@ AnyMD intentionally **does not** bundle SAML, OIDC, LDAP, or SCIM clients. Organ
 - **Integration Seam:** Keep AnyMD bound to loopback (`127.0.0.1:4173`) and configure the auth adapter (`ANYMD_AUTH_MODE=proxy`, future) to trust a signed identity/role header from the proxy instead of checking `.anymd/devices.yaml`.
 - **Clean Ownership:** Platform/IT teams manage SSO policies, MFA, and group-to-role mapping in their existing IdP without modifying AnyMD's core codebase or vault format.
 
+## The $22/Year 1 GB VPS Story (Skip Nextcloud, Mount WebDAV)
+
+You don't need a heavy cloud suite or per-request database fees to run a personal **AnyMD** setup. RackNerd's smallest promo box on the [RackNerd VPS Specials page](https://www.racknerd.com/specials/) (**1 GB KVM VPS — $21.99/year**: 1 vCPU core, 1 GB RAM, 20 GB SSD, 3 TB monthly transfer, 1 Gbps port) is plenty for dabbling with lightweight Markdown indexing—just don't try to cram Nextcloud onto it.
+
+Instead, mount your existing WebDAV cloud storage directly over `rclone` and keep only tiny `.yaml` sidecars on local disk so your VPS stays well under 1 GB of RAM and doesn't bleed you for every API pull.
+
+### SSH Getting Started (Ubuntu / Debian, No Docker)
+
+1. **SSH in and install `rclone` + `fuse3`:**
+
+```bash
+ssh root@YOUR_VPS_IP
+apt update && apt install -y rclone fuse3
+sed -i 's/#user_allow_other/user_allow_other/' /etc/fuse.conf
+```
+
+2. **Configure your WebDAV remote and mount it:**
+
+```bash
+rclone config          # add your WebDAV remote (e.g. koofr, filejump)
+mkdir -p /mnt/remote
+rclone mount yourremote: /mnt/remote --allow-other --vfs-cache-mode writes --vfs-cache-max-size 1G --daemon
+```
+
+3. **Run the AnyMD bare-metal installer:**
+
+```bash
+bash scripts/vps-canary/install.sh
+```
+
 ## Gratitude
 
 Beyond formal licenses and attributions: thank you—from a coder on a tight budget—to **Linus Torvalds** and the pioneers of modern free and open-source software who proved that sharing knowledge beats locking it behind impossible license fees.
