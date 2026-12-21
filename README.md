@@ -330,11 +330,13 @@ AnyMD intentionally **does not** bundle SAML, OIDC, LDAP, or SCIM clients. Organ
 - **Integration Seam:** Keep AnyMD bound to loopback (`127.0.0.1:4173`) and configure the auth adapter (`ANYMD_AUTH_MODE=proxy`, future) to trust a signed identity/role header from the proxy instead of checking `.anymd/devices.yaml`.
 - **Clean Ownership:** Platform/IT teams manage SSO policies, MFA, and group-to-role mapping in their existing IdP without modifying AnyMD's core codebase or vault format.
 
-## The $22/Year 1 GB VPS Story (Skip Nextcloud, Mount WebDAV)
+## The $22/Year 1 GB VPS Story (Headless Streaming, Lighter Than Jellyfin)
 
-You don't need a heavy cloud suite or per-request database fees to run a personal **AnyMD** setup. RackNerd's smallest promo box on the [RackNerd VPS Specials page](https://www.racknerd.com/specials/) (**1 GB KVM VPS â€” $21.99/year**: 1 vCPU core, 1 GB RAM, 20 GB SSD, 3 TB monthly transfer, 1 Gbps port) is plenty for dabbling with lightweight Markdown indexingâ€”just don't try to cram Nextcloud onto it.
+**AnyMD**'s headless VPS setup started with a simple goal: **HTTP-only, streaming-capable access from anywhere in a browser**, backed by `rclone`/WebDAV mounts—without the RAM footprint, transcoding overhead, or database bloat of Jellyfin or Nextcloud.
 
-Instead, mount your existing WebDAV cloud storage directly over `rclone` and keep only tiny `.yaml` sidecars on local disk so your VPS stays well under 1 GB of RAM and doesn't bleed you for every API pull.
+RackNerd's smallest promo box on the [RackNerd VPS Specials page](https://www.racknerd.com/specials/) (**1 GB KVM VPS — $21.99/year**: 1 vCPU core, 1 GB RAM, 20 GB SSD, 3 TB monthly transfer, 1 Gbps port) handles it easily. Instead of hoarding raw media on the VPS, `rclone` mounts your cloud storage on demand, the indexer leaves only tiny `.yaml` sidecars on local disk, and `/api/vault/payload` streams files directly to the browser with HTTP `Range` (`206`) support.
+
+> **Browser auth note:** WebAuthn Passkeys work on `http://localhost` and HTTPS (e.g., Tailscale Serve). Over plain remote HTTP, sign in with the PIN session cookie flow.
 
 ### SSH Getting Started (Ubuntu / Debian, No Docker)
 
