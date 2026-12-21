@@ -330,6 +330,10 @@ AnyMD intentionally **does not** bundle SAML, OIDC, LDAP, or SCIM clients. Organ
 - **Integration Seam:** Keep AnyMD bound to loopback (`127.0.0.1:4173`) and configure the auth adapter (`ANYMD_AUTH_MODE=proxy`, future) to trust a signed identity/role header from the proxy instead of checking `.anymd/devices.yaml`.
 - **Clean Ownership:** Platform/IT teams manage SSO policies, MFA, and group-to-role mapping in their existing IdP without modifying AnyMD's core codebase or vault format.
 
+### Origin Story
+
+**AnyMD** started from a simple question asked while staring at Zettlr: *"If Markdown is so capable, why do we have Firebase fees and SQL databases everywhere?"* Building a text-based database utility is a classic rite of passage for new developers—and this one was completed by **t3hkitty** alongside a small stack of Gemini-powered helpers (Google Antigravity, Gemini, and NotebookLM). Next stop: a game engine, and eventually a Linux-based OS. Thanks again, Linus.
+
 ## Pay It Forward (For Forks & Future Maintainers)
 
 If you fork this repo, make it your own! A few small favors help whoever picks it up next:
