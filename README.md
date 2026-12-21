@@ -253,3 +253,93 @@ Every line of code and schema is permissive, FOSS/MIT licensed, and intended to 
 
 ## 📄 License
 Distributed under the MIT License. See `LICENSE` for more information.
+
+
+---
+
+## Deployment & Setup Guide (Local `.exe`/`.dmg`, WSL2, Self-Hosted VPS, GitHub Pages)
+
+Choose the setup that matches where your vault lives. No Docker is required for any mode.
+
+| Mode | Best For | Default URL | Tunnel Needed? |
+| :--- | :--- | :--- | :--- |
+| **Local Windows (`.exe`)** | Fast desktop UI + local vault folders | Native WebView2 window or `http://localhost:4173` | No |
+| **Local macOS (`.dmg` / `.command`)** | Portable Mac app/server | `http://localhost:4173` | No |
+| **WSL2 (Ubuntu on Windows)** | Linux CLI workflow + Windows browser | `http://localhost:4173` | No (WSL2 auto-forwards `localhost`) |
+| **Self-Hosted VPS (Debian/Ubuntu)** | Always-on canary + remote monitoring | `http://localhost:4173` & `http://127.0.0.1:4190` | Yes (SSH tunnel or Tailscale/Caddy HTTPS) |
+| **GitHub Pages (Fork)** | Zero-backend static browser app | `https://<you>.github.io/anymd/` | No |
+
+### 1. Local Windows (`.exe`)
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\installers\install-windows.ps1
+```
+- Verifies SHA-256 against `release/SHA256SUMS.txt`, installs `anyMD-win-x64.exe` into `%LOCALAPPDATA%\AnyMD`, and adds a Start Menu shortcut.
+- For loopback server mode: `"$env:LOCALAPPDATA\AnyMD\anyMD-win-x64.exe" --server --host 127.0.0.1 --port 4173` → open **`http://localhost:4173`**.
+
+### 2. Local macOS (`.dmg` / `.command`)
+```bash
+bash scripts/installers/install-macos.sh
+```
+- Installs the portable local-only server to `~/Applications/AnyMD` and creates `Launch-AnyMD.command` + `~/.local/bin/anymd`.
+- Double-click `Launch-AnyMD.command` (or run `anymd`) → open **`http://localhost:4173`**. *(On Gatekeeper prompts for downloaded `.dmg`/`.command` bundles: right-click → Open.)*
+
+### 3. WSL2 (Ubuntu on Windows)
+```bash
+bash scripts/installers/install-linux.sh
+~/.local/bin/anymd
+```
+- Binds strictly to `127.0.0.1:4173` (override with `ANYMD_PORT=4180`).
+- Because WSL2 auto-forwards `localhost`, open **`http://localhost:4173`** directly from your Windows browser — no SSH tunnel required.
+
+### 4. Self-Hosted VPS (Bare-Metal, No Docker)
+```bash
+scp -r scripts/vps-canary <your-vps-alias>:/tmp/anymd-vps
+ssh <your-vps-alias> 'sudo bash /tmp/anymd-vps/install.sh'
+```
+- Customize `/etc/default/kittzlow-dashboard` (`KITZ_SSH_ALIAS`, `KITZ_DEFAULT_PORTS`, `KITZ_WATCH_UNITS`, `KITZ_MOUNTS`, optional `KITZ_AUTH_TOKEN`).
+- Tunnel from your laptop:
+  ```bash
+  ssh -N -L 4173:127.0.0.1:4173 -L 4190:127.0.0.1:4190 <your-vps-alias>
+  ```
+- Open **`http://localhost:4173`** for the AnyMD Canary *(use `localhost`, not `127.0.0.1`, so WebAuthn Passkeys work)* and **`http://127.0.0.1:4190`** for the VPS monitor dashboard.
+
+### 5. GitHub Pages (Fork — Zero Backend)
+1. Fork `t3hkitty/anymd` on GitHub.
+2. Enable **Settings → Pages → Source: GitHub Actions**.
+3. Open `https://<you>.github.io/anymd/` — AnyMD auto-detects `*.github.io` and defaults to **Direct Folder (FSA / SAF)** and **GitHub Vault Link** (hiding VPS-only prompts).
+
+## Authentication Architecture (Auth-Adapter Boundary)
+
+AnyMD keeps authentication strictly decoupled from vault storage, indexing, and sync. Core `.md` and `.yaml` files carry no auth logic—authentication lives behind a single adapter boundary so personal setups stay zero-bloat while enterprise teams can swap in their own identity provider later.
+
+| Mode | Target Audience | Identity Provider | Storage / Enforcement |
+| :--- | :--- | :--- | :--- |
+| **Static / Local** | GitHub Pages fork, desktop Direct Folder | None (client-only) | OS filesystem permissions / browser sandbox |
+| **Personal Self-Hosted** | Solo VPS (`kittzlow` / `kittzy`) | Built-in WebAuthn Passkeys (`python3-fido2`) + `keypair_pin` fallback | `.anymd/devices.yaml` (`0600`, atomic writes) |
+| **Enterprise / Team** *(Future)* | Orgs & multi-user deployments | External SSO (Okta, Entra ID / AD, OIDC, SAML) | Identity-aware reverse proxy in front of AnyMD |
+
+### Personal Mode (Default — Built-In)
+- **WebAuthn / FIDO2 Passkeys:** Per-device keypairs via `python3-fido2` (`rpId="localhost"` for SSH tunnels, or an HTTPS domain via `ANYMD_RP_ID` / `ANYMD_ORIGIN` for public or Tailscale Serve access).
+- **Mobile & Headless Fallback:** `keypair_pin` (`PBKDF2-HMAC-SHA256`) for CLI automation and de-Googled Android browsers without Credential Manager.
+- **Per-Device Lifecycle:** Enforced in `.anymd/devices.yaml` with `credential_id`, `public_key`, `sign_count`, `role` (`viewer | editor | admin`), Pacific Time `created_pt`, and instant session purge on `revoked: true`.
+- **No Reusable Secrets in URLs:** Single-use 60s challenges, SHA-256 hashed 5-minute pairing codes, and `HttpOnly; SameSite=Strict` session cookies.
+
+### Enterprise SSO Boundary (Not Built In — Proxy-Ready)
+AnyMD intentionally **does not** bundle SAML, OIDC, LDAP, or SCIM clients. Organizations requiring centralized SSO, Windows domain permissions, or automated offboarding should place an identity-aware proxy in front of AnyMD:
+- **Supported Pattern:** Terminate auth at a reverse proxy (e.g., `oauth2-proxy`, Authentik, Caddy, or Cloudflare Access) connected to Okta, Entra ID, or Google Workspace.
+- **Integration Seam:** Keep AnyMD bound to loopback (`127.0.0.1:4173`) and configure the auth adapter (`ANYMD_AUTH_MODE=proxy`, future) to trust a signed identity/role header from the proxy instead of checking `.anymd/devices.yaml`.
+- **Clean Ownership:** Platform/IT teams manage SSO policies, MFA, and group-to-role mapping in their existing IdP without modifying AnyMD's core codebase or vault format.
+
+## Pay It Forward (For Forks & Future Maintainers)
+
+If you fork this repo, make it your own! A few small favors help whoever picks it up next:
+
+- **Keep the context:** Leave `AGENTS.md` and `docs/decisions.md` intact, and append your own settled choices (`YYYY-MM-DD · Decision · Why · Rejected`) so future contributors—human or tooling—know what changed and why.
+- **Keep the credit:** Preserve existing `LICENSE` notices and FOSS attributions when rebranding or remixing.
+- **Share back if you can:** If you fix a bug, smooth out onboarding, or find a cleaner pattern, feel free to open a PR or drop a quick note upstream—even a small fix helps the next person who forks it.
+
+### Mandatory FOSS Attributions
+- **`izoreal/OpenlibExtended` (AGPL-3.0)** — derivative license & full source availability retained.
+- **`dteviot/WebToEpub` (GPL-3.0)** — DOM parser selector profiles (`plugin/js/parsers/`).
+- **`lnreader/lnreader-plugins` (MIT)** — plugin manifest & JS scraper bridge interfaces.
+- **`LagradOst/QuickNovel` (GPL-3.0)** — provider retry / EPUB packaging patterns.
