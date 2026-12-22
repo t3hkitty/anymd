@@ -1,0 +1,49 @@
+type: bujo_stencil
+id: "daily_leatherbound"
+title: "Daily Leatherbound Spread"
+pattern_id: "pattern_leatherbound_stencil"
+mask_mode: vector_bounds
+svg: "journal/stencils/daily_leatherbound.svg"
+canvas:
+  width: 800
+  height: 1100
+variables:
+  title: "Daily Bujo Spread"
+  mood: "focused"
+placeholders:
+  - key: "title"
+    label: "Page Title"
+    hint: "$title$"
+    mode: inline
+    bounds:
+      x: 48
+      y: 44
+      w: 440
+      h: 48
+  - key: "mood"
+    label: "Mood"
+    hint: "$mood$ ($date$)"
+    mode: inline
+    bounds:
+      x: 520
+      y: 44
+      w: 232
+      h: 48
+  - key: "top_task"
+    label: "Top Focus"
+    hint: "Focus for $date$"
+    mode: inline
+    bounds:
+      x: 48
+      y: 132
+      w: 704
+      h: 52
+  - key: "reflection"
+    label: "Reflection"
+    hint: "Notes for $title$ on $date$"
+    mode: block
+    bounds:
+      x: 48
+      y: 232
+      w: 704
+      h: 220

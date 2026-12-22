@@ -463,12 +463,16 @@ export async function listRcloneRemoteFiles(
     const name = item.Name || item.Path || '';
     if (!name) return null;
     const relPath = item.Path || name;
-    const isText = isAcceptedVaultFile(name);
+    const lower = name.toLowerCase();
+    const isVectorText = lower.endsWith('.svg') || lower.endsWith('.excalidrawlib');
+    const isImagePreview = /\.(png|webp|jpe?g|gif|svg)$/i.test(lower);
+    const isText = isAcceptedVaultFile(name) || isVectorText;
+    const remoteFileUrl = `${base}/[${fsName}]/${relPath.replace(/^\/+/, '')}`;
     let content = '';
     if (isText) {
       try {
         const fileRes = await fetchWithTimeout(
-          `${base}/[${fsName}]/${relPath.replace(/^\/+/, '')}`,
+          remoteFileUrl,
           { method: 'GET' },
           timeoutMs
         );
@@ -487,6 +491,7 @@ export async function listRcloneRemoteFiles(
       size: typeof item.Size === 'number' ? item.Size : undefined,
       ext: getFileExtension(name),
       isAnymdDb: isAnymdDbFile(name),
+      previewUrl: isImagePreview ? remoteFileUrl : undefined,
     };
   };
 
@@ -777,3 +782,94 @@ export async function verifyFolderCanaries(
 
   return reports;
 }
+
+export interface JournalRcloneSyncResult {
+  ok: boolean;
+  command: string;
+  srcFs: string;
+  dstFs: string;
+  message: string;
+}
+
+/**
+ * Triggers a live rclone RC sync against the `journal/` folder (zero dry-run modes).
+ */
+export async function syncJournalFolderViaRcloneRc(options: {
+  remote: string;
+  remoteSubpath?: string;
+  localJournalDir?: string;
+  direction?: 'push' | 'pull';
+  rcBase?: string;
+  timeoutMs?: number;
+}): Promise<JournalRcloneSyncResult> {
+  const fsName = normalizeRemoteName(options.remote);
+  const subpath = normalizeRemoteSubpath(options.remoteSubpath || 'journal') || 'journal';
+  const localDir = normalizeRemoteSubpath(options.localJournalDir || 'journal') || 'journal';
+  const direction = options.direction === 'pull' ? 'pull' : 'push';
+  const remoteTarget = fsName ? `${fsName}${subpath}` : `<remote>:${subpath}`;
+  const srcFs = direction === 'pull' ? remoteTarget : localDir;
+  const dstFs = direction === 'pull' ? localDir : remoteTarget;
+  const command =
+    direction === 'pull'
+      ? `rclone copy "${remoteTarget}" "${localDir}" --transfers 4 --fast-list`
+      : `rclone sync "${localDir}" "${remoteTarget}" --create-empty-src-dirs --transfers 4 --fast-list`;
+
+  if (!fsName) {
+    return {
+      ok: false,
+      command,
+      srcFs,
+      dstFs,
+      message: 'Configure an rclone remote name first (e.g. myremote:).',
+    };
+  }
+
+  const base = (options.rcBase || '/rclone-rc').replace(/\/+$/, '');
+  const endpoint = direction === 'pull' ? '/sync/copy' : '/sync/sync';
+  const timeoutMs = options.timeoutMs ?? 20000;
+
+  try {
+    const res = await fetchWithTimeout(
+      `${base}${endpoint}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          srcFs,
+          dstFs,
+          createEmptySrcDirs: true,
+        }),
+      },
+      timeoutMs
+    );
+    if (res.ok) {
+      return {
+        ok: true,
+        command,
+        srcFs,
+        dstFs,
+        message: `Live ${direction} complete: ${srcFs} → ${dstFs}`,
+      };
+    }
+    const errText = await res.text().catch(() => '');
+    return {
+      ok: false,
+      command,
+      srcFs,
+      dstFs,
+      message: `rclone RC returned HTTP ${res.status}${errText ? `: ${errText.slice(0, 140)}` : ''}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      command,
+      srcFs,
+      dstFs,
+      message:
+        err instanceof Error
+          ? `rclone RC unreachable (${err.message}). Run the live command directly in your shell.`
+          : 'rclone RC unreachable. Run the live command directly in your shell.',
+    };
+  }
+}
+

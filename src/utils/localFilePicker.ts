@@ -11,6 +11,7 @@ export interface PickedVaultFile {
   anyzipCandidate?: boolean;
   anyzipRecordCreated?: boolean;
   altFileType?: string;
+  previewUrl?: string;
 }
 
 export type SubfolderMode = 'separate_vaults' | 'linked_alt_types';
@@ -148,6 +149,37 @@ export function summarizeScannedFiles(files: PickedVaultFile[]): ScannedFileSumm
   };
 }
 
+function isImagePreviewExt(name: string): boolean {
+  if (!name || typeof name !== 'string') return false;
+  return /\.(png|webp|jpe?g|gif)$/i.test(name);
+}
+
+function isVectorTextExt(name: string): boolean {
+  if (!name || typeof name !== 'string') return false;
+  const lower = name.toLowerCase();
+  return lower.endsWith('.svg') || lower.endsWith('.excalidrawlib');
+}
+
+function makePreviewUrlForFile(file: File, name: string, vectorContent: string): string | undefined {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.svg') && vectorContent && /<svg[\s>]/i.test(vectorContent)) {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(vectorContent)}`;
+  }
+  if (
+    isImagePreviewExt(name) &&
+    (file.size ?? 0) < 25 * 1024 * 1024 &&
+    typeof URL !== 'undefined' &&
+    typeof URL.createObjectURL === 'function'
+  ) {
+    try {
+      return URL.createObjectURL(file);
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 export async function readFilesFromInputList(
   files: FileList | File[] | null | undefined,
   onProgress?: (parsed: number, total: number, errorCount: number) => void
@@ -161,9 +193,12 @@ export async function readFilesFromInputList(
   for (let idx = 0; idx < total; idx++) {
     const file = all[idx];
     try {
-      const isMassive = (file.size ?? 0) >= 200 * 1024 * 1024;
-      const isText = !isMassive && isAcceptedVaultFile(file.name);
+      const fileSize = file.size ?? 0;
+      const isMassive = fileSize >= 200 * 1024 * 1024;
+      const isVector = isVectorTextExt(file.name) && fileSize < 10 * 1024 * 1024;
+      const isText = (!isMassive && isAcceptedVaultFile(file.name)) || isVector;
       const content = isText ? await file.text() : '';
+      const previewUrl = makePreviewUrlForFile(file, file.name, isVector ? content : '');
       const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
       out.push({
         name: file.name,
@@ -175,6 +210,7 @@ export async function readFilesFromInputList(
         isAnymdDb: isAnymdDbFile(file.name),
         anyzipCandidate: isMassive,
         anyzipRecordCreated: false,
+        previewUrl,
       });
     } catch {
       errorCount++;
@@ -194,8 +230,11 @@ async function readDirectoryHandleRecursive(
     const relPath = prefix ? `${prefix}/${name}` : name;
     if (handle.kind === 'file') {
       const file: File = await handle.getFile();
-      const isText = isAcceptedVaultFile(name);
+      const fileSize = file.size ?? 0;
+      const isVector = isVectorTextExt(name) && fileSize < 10 * 1024 * 1024;
+      const isText = isAcceptedVaultFile(name) || isVector;
       const content = isText ? await file.text() : '';
+      const previewUrl = makePreviewUrlForFile(file, name, isVector ? content : '');
       out.push({
         name,
         relativePath: relPath,
@@ -204,6 +243,7 @@ async function readDirectoryHandleRecursive(
         size: file.size,
         ext: getFileExtension(name),
         isAnymdDb: isAnymdDbFile(name),
+        previewUrl,
       });
     } else if (handle.kind === 'directory' && !name.startsWith('.')) {
       const nested = await readDirectoryHandleRecursive(handle, relPath);

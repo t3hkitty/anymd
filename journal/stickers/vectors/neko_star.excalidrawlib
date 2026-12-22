@@ -1,0 +1,211 @@
+{
+  "type": "excalidrawlib",
+  "version": 2,
+  "source": "anymd/bundle_pretentious_bujo",
+  "libraryItems": [
+    {
+      "id": "lib_1t2w5rz",
+      "status": "published",
+      "created": 1734883200000,
+      "name": "Neko Star",
+      "elements": [
+        {
+          "id": "neko_star_polygon_1",
+          "type": "freedraw",
+          "x": 14,
+          "y": 14,
+          "width": 132,
+          "height": 124,
+          "angle": 0,
+          "strokeColor": "#2e1a47",
+          "backgroundColor": "#fffbeb",
+          "fillStyle": "solid",
+          "strokeWidth": 5,
+          "strokeStyle": "solid",
+          "roughness": 1,
+          "opacity": 100,
+          "groupIds": [
+            "grp_1t2w5rz"
+          ],
+          "frameId": null,
+          "roundness": null,
+          "seed": 1797368910,
+          "version": 1,
+          "versionNonce": 102482818,
+          "isDeleted": false,
+          "boundElements": null,
+          "updated": 1734883200000,
+          "link": null,
+          "locked": false,
+          "points": [
+            [
+              66,
+              0
+            ],
+            [
+              85,
+              42
+            ],
+            [
+              132,
+              47
+            ],
+            [
+              97,
+              78
+            ],
+            [
+              107,
+              124
+            ],
+            [
+              66,
+              100
+            ],
+            [
+              25,
+              124
+            ],
+            [
+              35,
+              78
+            ],
+            [
+              0,
+              47
+            ],
+            [
+              47,
+              42
+            ],
+            [
+              66,
+              0
+            ]
+          ],
+          "pressures": [],
+          "simulatePressure": true,
+          "lastCommittedPoint": [
+            66,
+            0
+          ]
+        },
+        {
+          "id": "neko_star_circle_2",
+          "type": "ellipse",
+          "x": 61,
+          "y": 73,
+          "width": 10,
+          "height": 10,
+          "angle": 0,
+          "strokeColor": "#e6e6fa",
+          "backgroundColor": "#2e1a47",
+          "fillStyle": "solid",
+          "strokeWidth": 2,
+          "strokeStyle": "solid",
+          "roughness": 1,
+          "opacity": 100,
+          "groupIds": [
+            "grp_1t2w5rz"
+          ],
+          "frameId": null,
+          "roundness": null,
+          "seed": 166966985,
+          "version": 1,
+          "versionNonce": 806130029,
+          "isDeleted": false,
+          "boundElements": null,
+          "updated": 1734883200000,
+          "link": null,
+          "locked": false
+        },
+        {
+          "id": "neko_star_circle_3",
+          "type": "ellipse",
+          "x": 89,
+          "y": 73,
+          "width": 10,
+          "height": 10,
+          "angle": 0,
+          "strokeColor": "#e6e6fa",
+          "backgroundColor": "#2e1a47",
+          "fillStyle": "solid",
+          "strokeWidth": 2,
+          "strokeStyle": "solid",
+          "roughness": 1,
+          "opacity": 100,
+          "groupIds": [
+            "grp_1t2w5rz"
+          ],
+          "frameId": null,
+          "roundness": null,
+          "seed": 150189366,
+          "version": 1,
+          "versionNonce": 82175721,
+          "isDeleted": false,
+          "boundElements": null,
+          "updated": 1734883200000,
+          "link": null,
+          "locked": false
+        },
+        {
+          "id": "neko_star_path_4",
+          "type": "freedraw",
+          "x": 72,
+          "y": 90,
+          "width": 16,
+          "height": 4,
+          "angle": 0,
+          "strokeColor": "#2e1a47",
+          "backgroundColor": "transparent",
+          "fillStyle": "solid",
+          "strokeWidth": 4,
+          "strokeStyle": "solid",
+          "roughness": 1,
+          "opacity": 100,
+          "groupIds": [
+            "grp_1t2w5rz"
+          ],
+          "frameId": null,
+          "roundness": null,
+          "seed": 305757876,
+          "version": 1,
+          "versionNonce": 1661028276,
+          "isDeleted": false,
+          "boundElements": null,
+          "updated": 1734883200000,
+          "link": null,
+          "locked": false,
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              4,
+              3
+            ],
+            [
+              8,
+              4
+            ],
+            [
+              12,
+              3
+            ],
+            [
+              16,
+              0
+            ]
+          ],
+          "pressures": [],
+          "simulatePressure": true,
+          "lastCommittedPoint": [
+            16,
+            0
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 const RENDITION_SUFFIX_RE = /(_thumb|_preview|_print|_300dpi|_web|_export|@2x)$/i;
-const MASTER_EXTS = new Set(['.kra', '.psd', '.clip', '.afdesign', '.svg', '.eps', '.ai']);
+const MASTER_EXTS = new Set(['.kra', '.psd', '.clip', '.afdesign', '.rnote', '.svg', '.eps', '.ai', '.excalidrawlib']);
 
 /**
  * Formats a Date into canonical Pacific Time (America/Los_Angeles) `YYYYMMDD-HHMM`.

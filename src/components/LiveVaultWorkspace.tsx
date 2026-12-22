@@ -109,6 +109,11 @@ import {
   DEFAULT_ONBOARDING_PREFS,
   type OnboardingPrefs,
 } from './OnboardingModal';
+import { PretentiousBujoWorkspace } from './PretentiousBujoWorkspace';
+import {
+  resolveFileExplorerThumbnail,
+  resolveJournalStickerThumbnails,
+} from '../plugins/pretentiousBujoBundle.js';
 
 const CHOSEN_FOLDER_LABEL_KEY = 'anymd_chosen_folder_label_v1';
 
@@ -119,7 +124,7 @@ interface LiveVaultWorkspaceProps {
   onFilesLoaded: (files: PickedVaultFile[]) => void;
 }
 
-type WorkspaceTab = 'vault' | 'vaultr' | 'anyzip' | 'kittlibr';
+type WorkspaceTab = 'vault' | 'bujo' | 'vaultr' | 'anyzip' | 'kittlibr';
 
 export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
   files,
@@ -517,6 +522,13 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
   const hasMassiveCandidate = files.some(
     (f) => (f.size ?? 0) >= MASSIVE_FILE_THRESHOLD_BYTES
   );
+  const journalStickers = useMemo(
+    () =>
+      resolveJournalStickerThumbnails(files, {
+        rcloneRemote: activeRemote?.remote,
+      }),
+    [files, activeRemote?.remote]
+  );
 
   const handleLoaded = (next: PickedVaultFile[]) => {
     if (next.length > 0) {
@@ -665,6 +677,18 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
             >
               <Table className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Vault</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('bujo')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                activeTab === 'bujo'
+                  ? 'bg-[#8B5CF6] text-white'
+                  : 'bg-[#1E1B4B]/60 text-[#C4B5FD] hover:bg-[#8B5CF6]/20'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Journal / Bujo</span>
             </button>
             {isVaultrEnabled && (
               <button
@@ -1992,6 +2016,63 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                   </div>
                 </div>
 
+                {journalStickers.length > 0 && (
+                  <div className="rounded-none border-2 border-black bg-[#2E1A47] p-2 space-y-1.5 shadow-[4px_4px_0px_#000]">
+                    <div className="flex items-center justify-between font-mono text-[11px] font-bold text-[#FFFBEB]">
+                      <span>✨ Journal Stickers (journal/stickers/)</span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('bujo')}
+                        className="rounded-none border border-black bg-[#E6E6FA] px-2 py-0.5 text-[10px] font-bold text-black"
+                      >
+                        Open Bujo Studio →
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-0 border border-black sm:grid-cols-4 lg:grid-cols-6">
+                      {journalStickers.map((st) => (
+                        <button
+                          key={st.stem}
+                          type="button"
+                          onClick={() => {
+                            if (st.sidecarPath) {
+                              const sidecarFile = files.find(
+                                (sf) => sf.relativePath.replace(/\\/g, '/').toLowerCase() === st.sidecarPath.toLowerCase()
+                              );
+                              if (sidecarFile) selectFileForEdit(sidecarFile);
+                            }
+                          }}
+                          className="flex flex-col items-start gap-1 border border-black bg-[#1E1E2E] p-1.5 text-left hover:bg-[#3B2460]"
+                        >
+                          {st.thumbnailUrl ? (
+                            <img
+                              src={st.thumbnailUrl}
+                              alt={st.title}
+                              className="h-12 w-full border border-black bg-[#FFFBEB] object-contain"
+                            />
+                          ) : (
+                            <div className="flex h-12 w-full items-center justify-center border border-black bg-[#2E1A47] font-mono text-[9px] text-[#E6E6FA]">
+                              {st.stem}
+                            </div>
+                          )}
+                          <span className="w-full truncate font-mono text-[10px] font-bold text-[#E6E6FA]">
+                            {st.title}
+                          </span>
+                          <div className="flex flex-wrap gap-0.5">
+                            {st.pills.map((pill) => (
+                              <span
+                                key={pill}
+                                className="border border-black bg-[#FFFBEB] px-1 font-mono text-[8px] font-bold text-black"
+                              >
+                                {pill}
+                              </span>
+                            ))}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                   {/* Spreadsheet Table */}
                   <div className="overflow-x-auto rounded-xl border border-[#8B5CF6]/30 bg-[#0F0D24]">
@@ -2006,7 +2087,10 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                       <tbody>
                         {filteredFiles.map((f) => {
                           const rowMeta = parseYamlFrontmatter(f.content || '').metadata;
-                          const rowSchema = String(rowMeta.schema || CORE_SCHEMA_ID);
+                          const rowSchema = String(rowMeta.schema || rowMeta.type || CORE_SCHEMA_ID);
+                          const rowThumb = resolveFileExplorerThumbnail(f, files, {
+                            rcloneRemote: activeRemote?.remote,
+                          });
                           return (
                             <tr
                               key={f.relativePath}
@@ -2015,7 +2099,18 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                                 selectedFile?.relativePath === f.relativePath ? 'bg-[#1E1B4B]' : ''
                               }`}
                             >
-                              <td className="px-3 py-2 font-semibold text-slate-100">{f.name}</td>
+                              <td className="px-3 py-2 font-semibold text-slate-100">
+                                <div className="flex items-center gap-2">
+                                  {rowThumb && (
+                                    <img
+                                      src={rowThumb}
+                                      alt={f.name}
+                                      className="h-8 w-8 shrink-0 border border-black bg-[#FFFBEB] object-contain"
+                                    />
+                                  )}
+                                  <span>{f.name}</span>
+                                </div>
+                              </td>
                               <td className="px-3 py-2 text-[#C4B5FD]">{rowSchema}</td>
                               <td className="px-3 py-2 text-emerald-300">
                                 {f.ext || getFileExtension(f.name)}
@@ -2204,11 +2299,56 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                             </pre>
                           </div>
                         )}
-                        {typeof parsed.metadata.thumbnail === 'string' && parsed.metadata.thumbnail && (
-                          <div className="rounded-lg border border-[#8B5CF6]/25 bg-[#1E1B4B]/40 px-2.5 py-1.5 text-[10px] font-mono text-emerald-300">
-                            Thumbnail: {resolveThumbnailPlaceholder(parsed.metadata.thumbnail)}
-                          </div>
-                        )}
+                        {(() => {
+                          const detailThumb = resolveFileExplorerThumbnail(selectedFile, files, {
+                            rcloneRemote: activeRemote?.remote,
+                          });
+                          const isBujoFile =
+                            selectedFile.relativePath.toLowerCase().endsWith('.bujo.md') ||
+                            selectedFile.relativePath.toLowerCase().endsWith('.stencil.yaml');
+                          return (
+                            <>
+                              {isBujoFile && (
+                                <div className="flex items-center justify-between rounded-none border-2 border-black bg-[#2E1A47] px-2.5 py-1.5 text-xs">
+                                  <span className="font-mono text-[#FFFBEB]">
+                                    💜 Bujo flat-file record detected
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveTab('bujo')}
+                                    className="rounded-none border border-black bg-[#FFFBEB] px-2 py-0.5 font-mono text-[11px] font-bold text-black"
+                                  >
+                                    Open in Bujo Studio →
+                                  </button>
+                                </div>
+                              )}
+                              {detailThumb && (
+                                <div className="flex items-center gap-3 rounded-none border-2 border-black bg-[#1E1E2E] p-2">
+                                  <img
+                                    src={detailThumb}
+                                    alt={String(parsed.metadata.title || selectedFile.name)}
+                                    className="h-20 w-20 border border-black bg-[#FFFBEB] object-contain"
+                                  />
+                                  <div className="font-mono text-[10px] text-[#E6E6FA] break-all">
+                                    <div className="font-bold text-[#FFFBEB]">Preview Thumbnail</div>
+                                    <div>
+                                      {typeof parsed.metadata.thumbnail === 'string' && parsed.metadata.thumbnail
+                                        ? resolveThumbnailPlaceholder(parsed.metadata.thumbnail)
+                                        : selectedFile.relativePath}
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+                              {!detailThumb &&
+                                typeof parsed.metadata.thumbnail === 'string' &&
+                                parsed.metadata.thumbnail && (
+                                  <div className="rounded-lg border border-[#8B5CF6]/25 bg-[#1E1B4B]/40 px-2.5 py-1.5 text-[10px] font-mono text-emerald-300">
+                                    Thumbnail: {resolveThumbnailPlaceholder(parsed.metadata.thumbnail)}
+                                  </div>
+                                )}
+                            </>
+                          );
+                        })()}
                       </div>
                     );
                   })()}
@@ -2241,6 +2381,19 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
               </div>
             )}
           </>
+        )}
+
+        {activeTab === 'bujo' && (
+          <PretentiousBujoWorkspace
+            files={files}
+            onFilesChange={handleLoaded}
+            activeRemoteName={activeRemote?.remote}
+            initialPagePath={
+              selectedFile?.relativePath?.toLowerCase().endsWith('.bujo.md')
+                ? selectedFile.relativePath
+                : null
+            }
+          />
         )}
 
         {activeTab === 'vaultr' && isVaultrEnabled && (

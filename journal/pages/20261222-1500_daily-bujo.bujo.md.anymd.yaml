@@ -1,0 +1,14 @@
+schema: "anymd/bujo_page"
+file_name: "20261222-1500_daily-bujo.bujo.md"
+ext: ".md"
+source_path: "journal/pages/20261222-1500_daily-bujo.bujo.md"
+local_uri: "${LOCAL_ROOT}/journal/pages/20261222-1500_daily-bujo.bujo.md"
+plugin_meta:
+  pretentious_bujo:
+    bundle_id: "bundle_pretentious_bujo"
+    pattern_id: "pattern_leatherbound_stencil"
+    stencil_id: "daily_leatherbound"
+    stencil_path: "journal/stencils/daily_leatherbound.stencil.yaml"
+    serial: "20261222-1500"
+    stickers: ["neko_star"]
+    placeholder_values: {}
