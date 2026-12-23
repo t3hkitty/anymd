@@ -2,11 +2,14 @@ import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'rea
 import { AnymdHookRegistry } from '../anymd-core/AnymdHooks';
 import type { PickedVaultFile } from '../utils/localFilePicker';
 import {
+  buildDefaultNewFileContent,
   filterFilesByVaultrTag,
   normalizeVaultRelPath,
+  validateNewVaultFilePath,
 } from '../utils/vaultNavigation';
 import {
   atomicBulkCommit,
+  atomicCreateVaultFile,
   atomicUpsertVaultFile,
   createManualBakSnapshot,
   formatJrnlrTimestamp,
@@ -44,14 +47,18 @@ import './editorSurface.css';
 import {
   SCROLL_SLASH_COMMANDS,
   bakeScrollScriptDocument,
+  convertScrollScriptToken,
+  deleteScrollScriptToken,
   evaluateBakeGate,
   executeSlashCommand,
   expandAliasAtCursor,
+  findScrollScriptTokenAtOffset,
   parseEntitiesYaml,
   parseScrollScript,
   renamePlusTokenAcrossFiles,
   type AliasExpansionMode,
   type BakeResult,
+  type InteractiveScrollToken,
   type ScrollEntity,
 } from './scrollScript';
 import { submitRunnerJob } from './runnerQueueClient';
@@ -59,6 +66,8 @@ import { submitRunnerJob } from './runnerQueueClient';
 const LazyCandleRoom = lazy(() => import('./candleRoom'));
 
 const ONBOARDING_STORAGE_KEY = 'anymd_writr_onboarding_v1';
+const LONG_PRESS_MS = 460;
+const DRAG_THRESHOLD_PX = 8;
 
 const TOKEN_CLASS_MAP: Record<Exclude<HighlightTokenKind, 'plain'>, string> = {
   note: 'writr-tok-note',
@@ -134,6 +143,7 @@ export interface WritrWorkspaceProps {
   onOpenFlyingCarpet?: () => void;
   activeScopeDir?: string | null;
   activeTagFilter?: string | null;
+  initialPath?: string | null;
   onClearScope?: () => void;
 }
 
@@ -143,22 +153,21 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
   onOpenFlyingCarpet,
   activeScopeDir,
   activeTagFilter,
+  initialPath,
   onClearScope,
 }) => {
   const cleanScopeDir =
     activeScopeDir && activeScopeDir !== 'all' ? normalizeVaultRelPath(activeScopeDir) : '';
   const initialJrnlPath = useMemo(() => formatJrnlrTimestamp().path, []);
+  const cleanInitialPath = initialPath ? normalizeVaultRelPath(initialPath) : '';
   const [onboarding, setOnboarding] = useState<WritrOnboardingState>(() =>
     loadOnboardingState(initialJrnlPath)
   );
-  const [activePath, setActivePath] = useState<string>(
-    () => onboarding.activePath || initialJrnlPath
-  );
+  const seedPath = cleanInitialPath || onboarding.activePath || initialJrnlPath;
+  const [activePath, setActivePath] = useState<string>(() => seedPath);
   const [docTabs, setDocTabs] = useState<DocTabNode[]>(() => {
     const existing = files.find(
-      (f) =>
-        f.relativePath.replace(/\\/g, '/').toLowerCase() ===
-        (onboarding.activePath || initialJrnlPath).toLowerCase()
+      (f) => f.relativePath.replace(/\\/g, '/').toLowerCase() === seedPath.toLowerCase()
     );
     const initialRaw =
       existing?.content ??
@@ -203,11 +212,96 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
   const [bakeFormat, setBakeFormat] = useState<'md' | 'docx' | 'epub' | 'pdf'>('md');
   const [bakeResult, setBakeResult] = useState<BakeResult | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [isNewFileOpen, setIsNewFileOpen] = useState(false);
+  const [newFileName, setNewFileName] = useState('');
+  const [newFileConfirmOverwrite, setNewFileConfirmOverwrite] = useState(false);
+  const [newFileError, setNewFileError] = useState<string | null>(null);
+  const [tokenPopover, setTokenPopover] = useState<{
+    token: InteractiveScrollToken;
+    clickOffset: number;
+    x: number;
+    y: number;
+  } | null>(null);
 
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const enteredBrowserFullscreenRef = useRef(false);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const fontInputRef = useRef<HTMLInputElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pointerDownRef = useRef<{
+    x: number;
+    y: number;
+    pointerType: string;
+    moved: boolean;
+    longPressFired: boolean;
+  } | null>(null);
   const savedCursorRef = useRef<number>(onboarding.cursorOffset || 0);
+
+  const toggleFullScreenFocus = (next?: boolean) => {
+    const entering = typeof next === 'boolean' ? next : !focusBox;
+    setTokenPopover(null);
+    setFocusBox(entering);
+    try {
+      if (entering) {
+        const el = surfaceRef.current;
+        if (el && typeof el.requestFullscreen === 'function') {
+          enteredBrowserFullscreenRef.current = true;
+          Promise.resolve(el.requestFullscreen()).catch(() => {
+            enteredBrowserFullscreenRef.current = false;
+          });
+        }
+      } else {
+        enteredBrowserFullscreenRef.current = false;
+        if (
+          typeof document !== 'undefined' &&
+          document.fullscreenElement &&
+          typeof document.exitFullscreen === 'function'
+        ) {
+          Promise.resolve(document.exitFullscreen()).catch(() => undefined);
+        }
+      }
+    } catch {
+      enteredBrowserFullscreenRef.current = false;
+    }
+  };
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => clearLongPressTimer();
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFsChange = () => {
+      if (enteredBrowserFullscreenRef.current && !document.fullscreenElement) {
+        enteredBrowserFullscreenRef.current = false;
+        setFocusBox(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  useEffect(() => {
+    if (!tokenPopover || typeof document === 'undefined') return;
+    const onOutsidePointerDown = (e: Event) => {
+      const target = e.target as Node | null;
+      if (popoverRef.current && target && popoverRef.current.contains(target)) {
+        return;
+      }
+      setTokenPopover(null);
+    };
+    document.addEventListener('pointerdown', onOutsidePointerDown);
+    return () => document.removeEventListener('pointerdown', onOutsidePointerDown);
+  }, [tokenPopover]);
 
   const activeTab = useMemo(
     () => docTabs.find((t) => t.id === activeTabId) ?? docTabs[0],
@@ -235,13 +329,18 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && focusBox && !isCandleOpen && !isBakeOpen) {
-        setFocusBox(false);
+      if (e.key !== 'Escape') return;
+      if (tokenPopover) {
+        setTokenPopover(null);
+        return;
+      }
+      if (focusBox && !isCandleOpen && !isBakeOpen) {
+        toggleFullScreenFocus(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [focusBox, isCandleOpen, isBakeOpen]);
+  }, [focusBox, isCandleOpen, isBakeOpen, tokenPopover]);
 
   const mdFiles = useMemo(() => {
     const pool = activeTagFilter ? filterFilesByVaultrTag(files, activeTagFilter) : files;
@@ -260,8 +359,31 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
   }, [files, cleanScopeDir, activeTagFilter]);
 
   useEffect(() => {
+    if (!initialPath) return;
+    const cleanInit = normalizeVaultRelPath(initialPath);
+    if (!cleanInit) return;
+    const target = files.find(
+      (f) => normalizeVaultRelPath(f.relativePath).toLowerCase() === cleanInit.toLowerCase()
+    );
+    const nextTabs = parseDocTabs(target?.content ?? `# ${cleanInit}\n\n`);
+    setActivePath(target?.relativePath ?? cleanInit);
+    setDocTabs(nextTabs);
+    setActiveTabId(nextTabs[0].id);
+    setStatusMsg(`💜 Opened ${target?.relativePath ?? cleanInit}`);
+  }, [initialPath]);
+
+  useEffect(() => {
     if (!cleanScopeDir && !activeTagFilter) return;
     const activeLower = normalizeVaultRelPath(activePath).toLowerCase();
+    const initLower = initialPath ? normalizeVaultRelPath(initialPath).toLowerCase() : '';
+    if (
+      initLower &&
+      (initLower === activeLower ||
+        !cleanScopeDir ||
+        initLower.startsWith(`${cleanScopeDir.toLowerCase()}/`))
+    ) {
+      return;
+    }
     if (mdFiles.length > 0) {
       const stillInScope = mdFiles.some(
         (f) => normalizeVaultRelPath(f.relativePath).toLowerCase() === activeLower
@@ -290,7 +412,7 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
       setActiveTabId(nextTabs[0].id);
       setStatusMsg(`📁 Ready to write in ${cleanScopeDir} (${targetPath})`);
     }
-  }, [cleanScopeDir, activeTagFilter]);
+  }, [cleanScopeDir, activeTagFilter, initialPath]);
 
   const parsed = useMemo(() => parseScrollScript(draft, entities), [draft, entities]);
   const highlightSegments = useMemo(
@@ -393,7 +515,7 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
 
   const handleCreateTodayJournal = async () => {
     const info = formatJrnlrTimestamp();
-    const targetPath = cleanScopeDir ? `${cleanScopeDir}/${info.stamp}.md` : info.path;
+    const targetPath = info.path;
     const cleanTag = (activeTagFilter || '').trim().replace(/^#+/, '');
     const frontmatter = cleanTag ? `---\ntags: [${cleanTag}]\n---\n\n` : '';
     const initialBody = `${frontmatter}# ${info.stamp} — Journal Entry\n\n`;
@@ -414,6 +536,51 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
       `✨ Created ${targetPath} (checksum ${res.checksum.slice(0, 8)}${res.persistedToFsa ? ' · FSA disk' : ' · localStorage mirror'})`
     );
     restoreCursor(initialBody.length);
+  };
+
+  const handleCreateNewWritrFile = async () => {
+    const validation = validateNewVaultFilePath({
+      rawName: newFileName,
+      targetDir: cleanScopeDir,
+      kind: 'md',
+      existingFiles: files,
+    });
+    if (!validation.ok) {
+      setNewFileError(validation.error || 'Invalid file name.');
+      return;
+    }
+    if (validation.exists && !newFileConfirmOverwrite) {
+      setNewFileError(
+        `File "${validation.relativePath}" already exists. Check "Confirm overwrite (.bak)" to replace it.`
+      );
+      return;
+    }
+    const cleanTag = (activeTagFilter || '').trim().replace(/^#+/, '');
+    const initialContent = buildDefaultNewFileContent(validation.relativePath, {
+      tags: cleanTag ? [cleanTag] : [],
+    });
+    const res = await atomicCreateVaultFile(files, validation.relativePath, initialContent, {
+      allowOverwrite: newFileConfirmOverwrite,
+      reason: 'writr_new_file',
+      event: 'onDocumentSaved',
+    });
+    if (!res.ok) {
+      setNewFileError(res.error);
+      return;
+    }
+    const nextTabs = parseDocTabs(initialContent);
+    onFilesChange(res.write.nextFiles);
+    setActivePath(res.write.path);
+    setDocTabs(nextTabs);
+    setActiveTabId(nextTabs[0].id);
+    setIsNewFileOpen(false);
+    setNewFileName('');
+    setNewFileConfirmOverwrite(false);
+    setNewFileError(null);
+    setStatusMsg(
+      `✨ Created ${res.write.path}${res.write.bakPath ? ' (.bak saved)' : ''} · sha=${res.write.checksum.slice(0, 8)}`
+    );
+    restoreCursor(initialContent.length);
   };
 
   const handleSave = async (contentOverride?: string) => {
@@ -519,7 +686,7 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
     try {
       const outcome = executeSlashCommand(cmdLine, { markdown: draft, entities, files });
       if (outcome.action === 'toggle_focus') {
-        setFocusBox((f) => !f);
+        toggleFullScreenFocus();
       } else if (outcome.action === 'manual_snap') {
         handleSnap();
       } else if (outcome.action === 'open_candle') {
@@ -545,6 +712,108 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
       setStatusMsg(`🐾 ${outcome.message}`);
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Slash command failed');
+    }
+  };
+
+  const openTokenPopoverAt = (
+    token: InteractiveScrollToken,
+    clickOffset: number,
+    clientX: number,
+    clientY: number
+  ) => {
+    const maxW = typeof window !== 'undefined' ? window.innerWidth : 1024;
+    const maxH = typeof window !== 'undefined' ? window.innerHeight : 768;
+    const x = Math.max(12, Math.min(clientX, maxW - 260));
+    const y = Math.max(12, Math.min(clientY, maxH - 230));
+    setTokenPopover({ token, clickOffset, x, y });
+  };
+
+  const handleEditorPointerDown = (e: React.PointerEvent<HTMLTextAreaElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    clearLongPressTimer();
+    const downX = e.clientX;
+    const downY = e.clientY;
+    pointerDownRef.current = {
+      x: downX,
+      y: downY,
+      pointerType: e.pointerType,
+      moved: false,
+      longPressFired: false,
+    };
+
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTimerRef.current = null;
+      const info = pointerDownRef.current;
+      const el = editorRef.current;
+      if (!info || info.moved || !el) return;
+      const offset = el.selectionStart ?? 0;
+      const hit = findScrollScriptTokenAtOffset(draft, offset, entities, parsed);
+      if (!hit) return;
+      info.longPressFired = true;
+      el.focus();
+      el.setSelectionRange(hit.start, hit.end);
+      openTokenPopoverAt(hit, offset, downX, downY);
+    }, LONG_PRESS_MS);
+  };
+
+  const handleEditorPointerMove = (e: React.PointerEvent<HTMLTextAreaElement>) => {
+    const info = pointerDownRef.current;
+    if (!info || info.moved) return;
+    if (
+      Math.abs(e.clientX - info.x) > DRAG_THRESHOLD_PX ||
+      Math.abs(e.clientY - info.y) > DRAG_THRESHOLD_PX
+    ) {
+      info.moved = true;
+      clearLongPressTimer();
+    }
+  };
+
+  const handleEditorPointerEnd = () => {
+    clearLongPressTimer();
+  };
+
+  const handleEditorClick = () => {
+    clearLongPressTimer();
+    const info = pointerDownRef.current;
+    if (info?.longPressFired) {
+      info.longPressFired = false;
+      return;
+    }
+    if (info?.moved) {
+      return;
+    }
+    const el = editorRef.current;
+    if (!el) return;
+    const selStart = el.selectionStart ?? 0;
+    const selEnd = el.selectionEnd ?? selStart;
+    if (selStart !== selEnd) {
+      setTokenPopover(null);
+      return;
+    }
+    const hit = findScrollScriptTokenAtOffset(draft, selStart, entities, parsed);
+    if (!hit) {
+      setTokenPopover(null);
+      return;
+    }
+    setTokenPopover(null);
+    el.focus();
+    el.setSelectionRange(hit.start, hit.end);
+  };
+
+  const handleEditorContextMenu = (e: React.MouseEvent<HTMLTextAreaElement>) => {
+    const el = editorRef.current;
+    if (!el) return;
+    const offset = el.selectionStart ?? 0;
+    const hit = findScrollScriptTokenAtOffset(draft, offset, entities, parsed);
+    if (!hit && !pointerDownRef.current?.longPressFired) {
+      return;
+    }
+    e.preventDefault();
+    clearLongPressTimer();
+    if (hit) {
+      el.focus();
+      el.setSelectionRange(hit.start, hit.end);
+      openTokenPopoverAt(hit, offset, e.clientX, e.clientY);
     }
   };
 
@@ -684,17 +953,21 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
 
   return (
     <div
+      ref={surfaceRef}
       className={`writr-surface ${focusBox ? 'writr-focus-box' : 'rounded-none border-2 border-black shadow-[4px_4px_0px_#000]'}`}
       data-theme={surface.theme}
     >
-      {/* Hide-Away Focus Box Exit Chip */}
+      {/* Subtle Exit Full Screen Button */}
       {focusBox && (
         <button
           type="button"
-          onClick={() => setFocusBox(false)}
-          className="writr-no-print fixed right-4 top-3 z-50 rounded-none border-2 border-black bg-[#FFFBEB] px-2.5 py-1 font-mono text-[11px] font-bold text-black shadow-[2px_2px_0px_#000]"
+          data-testid="writr-exit-fullscreen"
+          aria-label="Exit Full Screen and restore GUI"
+          title="Exit Full Screen (Esc)"
+          onClick={() => toggleFullScreenFocus(false)}
+          className="writr-exit-fullscreen-btn writr-no-print"
         >
-          Exit Focus Box (Esc)
+          Exit Full Screen (Esc)
         </button>
       )}
 
@@ -724,8 +997,20 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
             )}
             <button
               type="button"
-              onClick={() => void handleCreateTodayJournal()}
+              data-testid="writr-new-file-btn"
+              onClick={() => {
+                setNewFileError(null);
+                setNewFileConfirmOverwrite(false);
+                setIsNewFileOpen((o) => !o);
+              }}
               className="rounded-none border border-black bg-[#FFFBEB] px-2 py-0.5 text-[10px] font-bold text-black"
+            >
+              + New File
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCreateTodayJournal()}
+              className="rounded-none border border-black bg-[#E6E6FA] px-2 py-0.5 text-[10px] font-bold text-black"
             >
               + New Journal Entry
             </button>
@@ -767,7 +1052,7 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setFocusBox(true)}
+              onClick={() => toggleFullScreenFocus(true)}
               className="rounded-none border border-black bg-[#1E1E2E] px-2 py-0.5 text-[10px] font-bold text-[#FFFBEB]"
             >
               Hide-Away Box
@@ -784,6 +1069,81 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
           </div>
         </div>
       )}
+
+      {/* Inline + New File Composer */}
+      {!focusBox && isNewFileOpen && (() => {
+        const preview = newFileName.trim()
+          ? validateNewVaultFilePath({
+              rawName: newFileName,
+              targetDir: cleanScopeDir,
+              kind: 'md',
+              existingFiles: files,
+            })
+          : null;
+        return (
+          <div className="writr-no-print flex flex-wrap items-center gap-2 border-b-2 border-black bg-[#1E1E2E] px-3 py-2 font-mono text-[11px] text-[#E6E6FA]">
+            <span className="font-bold text-[#FFFBEB]">
+              📁 {cleanScopeDir || '(vault root)'}
+            </span>
+            <input
+              type="text"
+              aria-label="New file name in writr"
+              placeholder="scene-1.md"
+              value={newFileName}
+              onChange={(e) => {
+                setNewFileName(e.target.value);
+                setNewFileConfirmOverwrite(false);
+                setNewFileError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleCreateNewWritrFile();
+                if (e.key === 'Escape') {
+                  setIsNewFileOpen(false);
+                  setNewFileError(null);
+                }
+              }}
+              className="min-w-[180px] flex-1 rounded-none border border-black bg-[#2E1A47] px-2 py-1 text-[11px] text-[#FFFBEB]"
+            />
+            {preview?.ok && (
+              <code className="border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[10px] text-emerald-300">
+                → {preview.relativePath}
+              </code>
+            )}
+            {preview?.ok && preview.exists && (
+              <label className="inline-flex items-center gap-1 border border-amber-400 bg-amber-950/60 px-2 py-0.5 text-[10px] text-amber-200">
+                <input
+                  type="checkbox"
+                  checked={newFileConfirmOverwrite}
+                  onChange={(e) => setNewFileConfirmOverwrite(e.target.checked)}
+                />
+                <span>Confirm overwrite (.bak)</span>
+              </label>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleCreateNewWritrFile()}
+              className="rounded-none border border-black bg-[#FFFBEB] px-2.5 py-1 text-[10px] font-bold text-black"
+            >
+              Create &amp; Open
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsNewFileOpen(false);
+                setNewFileError(null);
+              }}
+              className="rounded-none border border-black bg-[#2E1A47] px-2 py-1 text-[10px] text-[#E6E6FA]"
+            >
+              Cancel
+            </button>
+            {(newFileError || (preview && !preview.ok)) && (
+              <div role="alert" className="w-full text-[10px] font-bold text-rose-300">
+                {newFileError || preview?.error}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* First-2-Minute Onboarding Banner */}
       {!focusBox && !onboarding.dismissed && (
@@ -1005,6 +1365,18 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
                 className="rounded-none border border-black bg-[#2E1A47] px-1.5 py-0.5 text-[#FFFBEB]"
               >
                 +
+              </button>
+              <button
+                type="button"
+                data-testid="writr-fullscreen-toggle"
+                aria-pressed={focusBox}
+                aria-label="Full Screen (hide gui)"
+                title="Full Screen * (hide gui) — hides top bar, toolbar, ScrollScript rails, and status bar (/focus)"
+                onClick={() => toggleFullScreenFocus()}
+                className="writr-no-print ml-1 inline-flex items-center gap-1 rounded-none border border-black bg-[#2E1A47] px-2 py-0.5 text-[10px] font-bold text-[#FFFBEB] hover:bg-[#432668]"
+              >
+                <span>Full Screen</span>
+                <span className="text-[9px] font-normal text-[#E6E6FA]">* (hide gui)</span>
               </button>
             </div>
           </div>
@@ -1265,6 +1637,13 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
                 onChange={(e) => setDraft(e.target.value)}
                 onScroll={syncBackdropScroll}
                 onKeyDown={handleEditorKeyDown}
+                onPointerDown={handleEditorPointerDown}
+                onPointerMove={handleEditorPointerMove}
+                onPointerUp={handleEditorPointerEnd}
+                onPointerCancel={handleEditorPointerEnd}
+                onPointerLeave={handleEditorPointerEnd}
+                onClick={handleEditorClick}
+                onContextMenu={handleEditorContextMenu}
                 data-dyslexic={surface.fontPack === 'dyslexic-friendly' ? 'true' : 'false'}
                 style={sharedEditorStyle}
                 className="writr-textarea writr-textarea-overlay"
@@ -1584,6 +1963,147 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
               }}
             />
           </Suspense>
+        </div>
+      )}
+
+      {/* Smart ScrollScript Token Popover (long-press / right-click) */}
+      {tokenPopover && (
+        <div
+          ref={popoverRef}
+          data-testid="writr-token-popover"
+          role="menu"
+          aria-label={`Token options for ${tokenPopover.token.raw}`}
+          className="writr-token-popover writr-no-print"
+          style={{ left: tokenPopover.x, top: tokenPopover.y }}
+        >
+          <div className="mb-1 flex items-center justify-between gap-2 border-b border-black pb-1">
+            <span className="truncate font-bold text-[#FFFBEB]" title={tokenPopover.token.raw}>
+              {tokenPopover.token.raw}
+            </span>
+            <span className="shrink-0 border border-black bg-[#E6E6FA] px-1 text-[9px] font-bold uppercase text-black">
+              {tokenPopover.token.kind}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            role="menuitem"
+            className="writr-token-popover-btn"
+            onClick={() => {
+              const { token, clickOffset } = tokenPopover;
+              const pos = Math.min(token.innerEnd, Math.max(token.innerStart, clickOffset));
+              setTokenPopover(null);
+              const el = editorRef.current;
+              if (el) {
+                el.focus();
+                el.setSelectionRange(pos, pos);
+              }
+            }}
+          >
+            Place Caret Inside
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            className="writr-token-popover-btn"
+            onClick={() => {
+              const tok = tokenPopover.token;
+              savedCursorRef.current = editorRef.current?.selectionStart ?? tok.start;
+              setTokenPopover(null);
+              setIsCandleOpen(true);
+            }}
+          >
+            Open in Candle Room
+          </button>
+
+          {tokenPopover.token.kind !== 'alias' && (
+            <button
+              type="button"
+              role="menuitem"
+              className="writr-token-popover-btn"
+              onClick={() => {
+                const res = convertScrollScriptToken(draft, tokenPopover.token, 'alias');
+                setDraft(res.nextText);
+                restoreCursor(res.start, res.end);
+                setStatusMsg(`✨ Promoted ${tokenPopover.token.raw} → ${res.replacement}`);
+                setTokenPopover(null);
+              }}
+            >
+              Promote → @alias
+            </button>
+          )}
+
+          {tokenPopover.token.kind !== 'plus' && (
+            <button
+              type="button"
+              role="menuitem"
+              className="writr-token-popover-btn"
+              onClick={() => {
+                const res = convertScrollScriptToken(draft, tokenPopover.token, 'plus');
+                setDraft(res.nextText);
+                restoreCursor(res.start, res.end);
+                setStatusMsg(`✨ Converted ${tokenPopover.token.raw} → ${res.replacement}`);
+                setTokenPopover(null);
+              }}
+            >
+              Convert → +name
+            </button>
+          )}
+
+          {tokenPopover.token.kind !== 'note' && (
+            <button
+              type="button"
+              role="menuitem"
+              className="writr-token-popover-btn"
+              onClick={() => {
+                const res = convertScrollScriptToken(draft, tokenPopover.token, 'note');
+                setDraft(res.nextText);
+                restoreCursor(res.start, res.end);
+                setStatusMsg(`✨ Parked ${tokenPopover.token.raw} → ${res.replacement}`);
+                setTokenPopover(null);
+              }}
+            >
+              Park → {'{[note]}'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            role="menuitem"
+            className="writr-token-popover-btn"
+            onClick={async () => {
+              const raw = tokenPopover.token.raw;
+              if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                try {
+                  await navigator.clipboard.writeText(raw);
+                  setStatusMsg(`✨ Copied token ${raw}`);
+                } catch {
+                  setStatusMsg(`⏳ Clipboard unavailable — select ${raw} manually.`);
+                }
+              } else {
+                setStatusMsg(`⏳ Clipboard unavailable — select ${raw} manually.`);
+              }
+              setTokenPopover(null);
+            }}
+          >
+            Copy Token
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            className="writr-token-popover-btn writr-token-popover-btn-danger"
+            onClick={() => {
+              const res = deleteScrollScriptToken(draft, tokenPopover.token);
+              setDraft(res.nextText);
+              restoreCursor(res.caretOffset);
+              setStatusMsg(`🍙 Deleted token ${tokenPopover.token.raw}`);
+              setTokenPopover(null);
+            }}
+          >
+            Delete Token
+          </button>
         </div>
       )}
     </div>

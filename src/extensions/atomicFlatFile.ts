@@ -484,3 +484,84 @@ export function atomicBulkCommit(
     savedAt,
   };
 }
+
+export type AtomicCreateFileResult =
+  | { ok: true; write: AtomicWriteResult }
+  | { ok: false; error: string; duplicatePath?: string };
+
+/**
+ * Creates a new vault file safely with duplicate-name guard and atomic `.bak` + `.tmp`
+ * persistence via `atomicUpsertVaultFile`.
+ */
+export async function atomicCreateVaultFile(
+  files: PickedVaultFile[],
+  relativePath: string,
+  content: string,
+  options?: {
+    allowOverwrite?: boolean;
+    dirHandle?: FsaDirectoryHandleLike | null;
+    extra?: Partial<PickedVaultFile>;
+    reason?: string;
+    event?: 'onSidecarWrite' | 'onDocumentSaved';
+  }
+): Promise<AtomicCreateFileResult> {
+  let clean: string;
+  try {
+    clean = assertSafeRelativePath(relativePath);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Invalid file path.',
+    };
+  }
+
+  const key = clean.toLowerCase();
+  const existing = files.find((f) => normPath(f.relativePath).toLowerCase() === key);
+  if (existing && !options?.allowOverwrite) {
+    return {
+      ok: false,
+      error: `File already exists: "${clean}". Confirm overwrite to replace it (a .bak snapshot will be saved).`,
+      duplicatePath: clean,
+    };
+  }
+
+  const reason = options?.reason ?? 'create_new_file';
+  const write = await atomicUpsertVaultFile(files, clean, content, {
+    dirHandle: options?.dirHandle,
+    extra: options?.extra,
+    event: options?.event ?? 'onDocumentSaved',
+    reason,
+  });
+
+  AnymdHookRegistry.trigger('onNoteCreated', {
+    path: clean,
+    source: reason,
+  });
+
+  return { ok: true, write };
+}
+
+/**
+ * Creates nested subdirectories on an attached File System Access API directory handle.
+ * Gracefully degrades when no handle is attached (virtual/localStorage-only mode).
+ */
+export async function createVaultFolderOnFsa(
+  folderPath: string,
+  dirHandle?: FsaDirectoryHandleLike | null
+): Promise<{ createdOnFsa: boolean; folderPath: string }> {
+  const clean = assertSafeRelativePath(folderPath);
+  const handle = dirHandle ?? (getLastDirectoryHandle() as FsaDirectoryHandleLike | null);
+  if (!handle || typeof handle.getDirectoryHandle !== 'function') {
+    return { createdOnFsa: false, folderPath: clean };
+  }
+
+  try {
+    let parent = handle;
+    for (const part of clean.split('/').filter(Boolean)) {
+      parent = await parent.getDirectoryHandle(part, { create: true });
+    }
+    return { createdOnFsa: true, folderPath: clean };
+  } catch {
+    return { createdOnFsa: false, folderPath: clean };
+  }
+}

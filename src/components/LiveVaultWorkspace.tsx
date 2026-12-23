@@ -34,6 +34,7 @@ import {
   type PickedVaultFile,
 } from '../utils/localFilePicker';
 import {
+  buildDefaultNewFileContent,
   buildFolderTree,
   collectAllFolderPaths,
   extractVaultrTagVirtualFolders,
@@ -44,9 +45,16 @@ import {
   normalizeVaultRelPath,
   resetScanIgnoreDirs,
   saveScanIgnoreDirs,
+  validateNewVaultFilePath,
+  validateNewVaultFolderPath,
   type FolderTreeNode,
+  type QuickNewFileKind,
 } from '../utils/vaultNavigation';
-import { atomicUpsertVaultFile } from '../extensions/atomicFlatFile';
+import {
+  atomicCreateVaultFile,
+  atomicUpsertVaultFile,
+  createVaultFolderOnFsa,
+} from '../extensions/atomicFlatFile';
 import {
   parseYamlFrontmatter,
   stringifyYamlFrontmatter,
@@ -220,6 +228,17 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
   const [newIgnoreInput, setNewIgnoreInput] = useState('');
   const [skippedDirs, setSkippedDirs] = useState<string[]>(() => getLastSkippedDirs());
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
+  const [createdFolders, setCreatedFolders] = useState<string[]>([]);
+  const [writrInitialPath, setWritrInitialPath] = useState<string | null>(null);
+  const [explorerCreateMode, setExplorerCreateMode] = useState<'none' | 'file' | 'folder'>('none');
+  const [newFileDir, setNewFileDir] = useState<string>('');
+  const [newFileKind, setNewFileKind] = useState<QuickNewFileKind>('md');
+  const [newFileName, setNewFileName] = useState<string>('');
+  const [newFileTags, setNewFileTags] = useState<string>('');
+  const [newFileConfirmOverwrite, setNewFileConfirmOverwrite] = useState(false);
+  const [newFolderParent, setNewFolderParent] = useState<string>('');
+  const [newFolderName, setNewFolderName] = useState<string>('');
+  const [explorerCreateError, setExplorerCreateError] = useState<string | null>(null);
   const [altFoldersMap, setAltFoldersMap] = useState<Record<string, string>>(() =>
     loadVaultAltFiletypeFolders()
   );
@@ -258,6 +277,7 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
   const handleSelectSubfolder = async (dir: string) => {
     setSelectedSubfolder(dir);
     setNavScope(dir === 'all' ? { kind: 'all' } : { kind: 'folder', path: dir });
+    setWritrInitialPath(null);
     if (dir === 'all' || scannedFolderPathsRef.current.has(dir)) return;
     const currentRemote = loadActiveRemoteSource();
     const remoteName =
@@ -306,7 +326,11 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
   const showResumeOnboarding = Boolean(onboardingPrefs.skipped) && !onboardingPrefs.completed;
 
   const activeRemote = loadActiveRemoteSource();
-  const subfolders = extractSubfolders(files, activeRemote?.dirs ?? []);
+  const mergedDirs = useMemo(
+    () => Array.from(new Set([...(activeRemote?.dirs ?? []), ...createdFolders])),
+    [activeRemote?.dirs, createdFolders]
+  );
+  const subfolders = extractSubfolders(files, mergedDirs);
   const effectiveSkippedDirs = useMemo(
     () =>
       Array.from(
@@ -315,8 +339,8 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
     [skippedDirs, activeRemote?.ignoredDirs]
   );
   const folderTree = useMemo(
-    () => buildFolderTree(files, activeRemote?.dirs ?? [], effectiveSkippedDirs),
-    [files, activeRemote?.dirs, effectiveSkippedDirs]
+    () => buildFolderTree(files, mergedDirs, effectiveSkippedDirs),
+    [files, mergedDirs, effectiveSkippedDirs]
   );
   const tagVirtualFolders = useMemo(() => extractVaultrTagVirtualFolders(files), [files]);
 
@@ -649,6 +673,8 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
         if (cleanLabel !== chosenFolderLabel) {
           setNavScope({ kind: 'all' });
           setSelectedSubfolder('all');
+          setCreatedFolders([]);
+          setWritrInitialPath(null);
         }
         setChosenFolderLabel(cleanLabel);
         saveStickyPrefs(CHOSEN_FOLDER_LABEL_KEY, cleanLabel);
@@ -675,6 +701,147 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
 
   const handleWritrFilesChange = (next: PickedVaultFile[]) => {
     onFilesLoaded(next);
+  };
+
+  const expandAncestorPaths = (targetPath: string, includeSelf = false) => {
+    const clean = normalizeVaultRelPath(targetPath);
+    if (!clean) return;
+    const parts = clean.split('/').filter(Boolean);
+    const limit = includeSelf ? parts.length : Math.max(0, parts.length - 1);
+    if (limit === 0) return;
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      for (let i = 1; i <= limit; i += 1) {
+        next.add(parts.slice(0, i).join('/'));
+      }
+      return next;
+    });
+  };
+
+  const openNewFileCreator = (dir?: string) => {
+    const resolvedDir =
+      dir !== undefined
+        ? normalizeVaultRelPath(dir)
+        : navScope.kind === 'folder'
+          ? navScope.path
+          : '';
+    setNewFileDir(resolvedDir);
+    setNewFileKind('md');
+    setNewFileName('');
+    setNewFileTags(navScope.kind === 'tag' ? navScope.tag : '');
+    setNewFileConfirmOverwrite(false);
+    setExplorerCreateError(null);
+    setExplorerCreateMode('file');
+  };
+
+  const openNewFolderCreator = (parentDir?: string) => {
+    const resolvedParent =
+      parentDir !== undefined
+        ? normalizeVaultRelPath(parentDir)
+        : navScope.kind === 'folder'
+          ? navScope.path
+          : '';
+    setNewFolderParent(resolvedParent);
+    setNewFolderName('');
+    setExplorerCreateError(null);
+    setExplorerCreateMode('folder');
+  };
+
+  const handleSubmitNewFile = async (openInWritr: boolean) => {
+    const validation = validateNewVaultFilePath({
+      rawName: newFileName,
+      targetDir: newFileDir,
+      kind: newFileKind,
+      existingFiles: files,
+    });
+    if (!validation.ok) {
+      setExplorerCreateError(validation.error || 'Invalid file name.');
+      return;
+    }
+    if (validation.exists && !newFileConfirmOverwrite) {
+      setExplorerCreateError(
+        `File already exists: "${validation.relativePath}". Check overwrite confirmation to replace it (a .bak snapshot will be saved).`
+      );
+      return;
+    }
+
+    const tags = newFileTags
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const content = buildDefaultNewFileContent(validation.relativePath, { tags });
+    const res = await atomicCreateVaultFile(files, validation.relativePath, content, {
+      allowOverwrite: newFileConfirmOverwrite,
+      reason: 'vault_explorer_new_file',
+    });
+    if (!res.ok) {
+      setExplorerCreateError(res.error);
+      return;
+    }
+
+    expandAncestorPaths(res.write.path, false);
+    onFilesLoaded(res.write.nextFiles);
+    const createdEntry = res.write.nextFiles.find(
+      (f) =>
+        normalizeVaultRelPath(f.relativePath).toLowerCase() ===
+        normalizeVaultRelPath(res.write.path).toLowerCase()
+    );
+    if (createdEntry) {
+      selectFileForEdit(createdEntry);
+    }
+
+    const targetDirClean = normalizeVaultRelPath(newFileDir);
+    setExplorerCreateMode('none');
+    setNewFileName('');
+    setNewFileConfirmOverwrite(false);
+    setExplorerCreateError(null);
+    setScanStatusBanner(
+      `✨ Created ${res.write.path}${res.write.bakPath ? ' (.bak snapshot saved)' : ''}.`
+    );
+
+    if (openInWritr) {
+      if (targetDirClean) {
+        setNavScope({ kind: 'folder', path: targetDirClean });
+        setSelectedSubfolder(targetDirClean);
+      } else {
+        setNavScope({ kind: 'all' });
+        setSelectedSubfolder('all');
+      }
+      setWritrInitialPath(res.write.path);
+      setActiveTab('writr');
+    }
+  };
+
+  const handleSubmitNewFolder = async () => {
+    const validation = validateNewVaultFolderPath({
+      rawName: newFolderName,
+      parentDir: newFolderParent,
+      existingFolders: subfolders,
+    });
+    if (!validation.ok) {
+      setExplorerCreateError(validation.error || 'Invalid folder name.');
+      return;
+    }
+    if (validation.exists) {
+      setExplorerCreateError(`Folder already exists: "${validation.folderPath}".`);
+      return;
+    }
+
+    const res = await createVaultFolderOnFsa(validation.folderPath);
+    setCreatedFolders((prev) =>
+      prev.includes(res.folderPath) ? prev : [...prev, res.folderPath]
+    );
+    expandAncestorPaths(res.folderPath, true);
+    setNavScope({ kind: 'folder', path: res.folderPath });
+    setSelectedSubfolder(res.folderPath);
+    setExplorerCreateMode('none');
+    setNewFolderName('');
+    setExplorerCreateError(null);
+    setScanStatusBanner(
+      res.createdOnFsa
+        ? `📁 Created folder ${res.folderPath} on disk.`
+        : `📁 Added folder ${res.folderPath} to Vault Explorer (virtual mode until folder handle is attached).`
+    );
   };
 
   const handleIncludeIgnoredDir = async (dirPath: string) => {
@@ -1896,7 +2063,7 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                   )}
                 </div>
               )}
-              {(folderTree.length > 0 || tagVirtualFolders.length > 0 || subfolders.length > 0) && (() => {
+              {(() => {
                 const leafSubfolders = getLeafSubfolders(subfolders);
                 const linkedSet = new Set(linkedVaults);
                 const unaddedSubfolders = subfolders.filter((d) => {
@@ -1919,6 +2086,23 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                       q ? subfolders.filter((d) => d.toLowerCase().includes(q)) : subfolders
                     )
                   : null;
+                const liveFileValidation =
+                  explorerCreateMode === 'file' && newFileName.trim().length > 0
+                    ? validateNewVaultFilePath({
+                        rawName: newFileName,
+                        targetDir: newFileDir,
+                        kind: newFileKind,
+                        existingFiles: files,
+                      })
+                    : null;
+                const liveFolderValidation =
+                  explorerCreateMode === 'folder' && newFolderName.trim().length > 0
+                    ? validateNewVaultFolderPath({
+                        rawName: newFolderName,
+                        parentDir: newFolderParent,
+                        existingFolders: subfolders,
+                      })
+                    : null;
 
                 const toggleExpand = (folderPath: string) => {
                   setExpandedFolders((prev) => {
@@ -1992,18 +2176,39 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                             Include &amp; Scan
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            title={`Open ${node.path} directly in writr`}
-                            onClick={() => {
-                              setNavScope({ kind: 'folder', path: node.path });
-                              setSelectedSubfolder(node.path);
-                              setActiveTab('writr');
-                            }}
-                            className="shrink-0 rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-1.5 py-0.5 text-[9px] font-semibold text-[#FFFBEB] hover:bg-[#8B5CF6]/30"
-                          >
-                            ✎ Write
-                          </button>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label={`New file in ${node.path}`}
+                              title={`Create new file in ${node.path}`}
+                              onClick={() => openNewFileCreator(node.path)}
+                              className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-1 py-0.5 text-[9px] font-semibold text-emerald-200 hover:bg-emerald-950/50"
+                            >
+                              + File
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`New subfolder in ${node.path}`}
+                              title={`Create new subfolder in ${node.path}`}
+                              onClick={() => openNewFolderCreator(node.path)}
+                              className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-1 py-0.5 text-[9px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/30"
+                            >
+                              + Dir
+                            </button>
+                            <button
+                              type="button"
+                              title={`Open ${node.path} directly in writr`}
+                              onClick={() => {
+                                setNavScope({ kind: 'folder', path: node.path });
+                                setSelectedSubfolder(node.path);
+                                setWritrInitialPath(null);
+                                setActiveTab('writr');
+                              }}
+                              className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-1.5 py-0.5 text-[9px] font-semibold text-[#FFFBEB] hover:bg-[#8B5CF6]/30"
+                            >
+                              ✎ Write
+                            </button>
+                          </div>
                         )}
                       </div>
                       {hasChildren && isExpanded && (
@@ -2022,6 +2227,22 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                         Vault Explorer · Folder Tree ({subfolders.length}) · Vaultr Tags ({tagVirtualFolders.length})
                       </span>
                       <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="explorer-new-file-btn"
+                          onClick={() => openNewFileCreator()}
+                          className="rounded-none border border-black bg-[#FFFBEB] px-2 py-0.5 text-[10px] font-bold text-black hover:bg-[#E6E6FA]"
+                        >
+                          + New File
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="explorer-new-folder-btn"
+                          onClick={() => openNewFolderCreator()}
+                          className="rounded-none border border-black bg-[#E6E6FA] px-2 py-0.5 text-[10px] font-bold text-black hover:bg-[#FFFBEB]"
+                        >
+                          + New Folder
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -2093,6 +2314,219 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                       </div>
                     )}
 
+                    {explorerCreateMode === 'file' && (
+                      <div
+                        data-testid="explorer-new-file-composer"
+                        className="space-y-2 border-2 border-black bg-[#1E1E2E] p-2 font-mono text-[11px] text-[#E6E6FA]"
+                        style={{ boxShadow: '4px 4px 0px #000' }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-[#FFFBEB]">
+                            + New File → {newFileDir ? `📁 ${newFileDir}/` : '(vault root)/'}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            {newFileDir && (
+                              <button
+                                type="button"
+                                onClick={() => setNewFileDir('')}
+                                className="border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[10px] text-[#C4B5FD] hover:bg-[#2E1A47]"
+                              >
+                                Use Root
+                              </button>
+                            )}
+                            {(['md', 'yaml', 'custom'] as QuickNewFileKind[]).map((kind) => (
+                              <button
+                                key={kind}
+                                type="button"
+                                aria-pressed={newFileKind === kind}
+                                onClick={() => {
+                                  setNewFileKind(kind);
+                                  setNewFileConfirmOverwrite(false);
+                                  setExplorerCreateError(null);
+                                }}
+                                className={`border border-black px-1.5 py-0.5 text-[10px] font-bold ${
+                                  newFileKind === kind
+                                    ? 'bg-[#FFFBEB] text-black'
+                                    : 'bg-[#2E1A47] text-[#E6E6FA] hover:bg-[#432668]'
+                                }`}
+                              >
+                                {kind === 'md' ? '.md' : kind === 'yaml' ? '.yaml' : 'Custom'}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-1 gap-1.5 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+                          <input
+                            type="text"
+                            aria-label="New file name"
+                            value={newFileName}
+                            onChange={(e) => {
+                              setNewFileName(e.target.value);
+                              setNewFileConfirmOverwrite(false);
+                              setExplorerCreateError(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void handleSubmitNewFile(false);
+                              if (e.key === 'Escape') {
+                                setExplorerCreateMode('none');
+                                setExplorerCreateError(null);
+                              }
+                            }}
+                            placeholder={
+                              newFileKind === 'md'
+                                ? 'chapter-01.md (or chapter-01)'
+                                : newFileKind === 'yaml'
+                                  ? 'entities.yaml'
+                                  : 'notes.txt / data.json'
+                            }
+                            className="border border-black bg-[#0d0b14] px-2 py-1 text-[11px] text-[#FFFBEB] placeholder:text-slate-500"
+                          />
+                          <input
+                            type="text"
+                            aria-label="New file tags"
+                            value={newFileTags}
+                            onChange={(e) => setNewFileTags(e.target.value)}
+                            placeholder="tags (comma-separated, optional)"
+                            className="border border-black bg-[#0d0b14] px-2 py-1 text-[11px] text-[#E6E6FA] placeholder:text-slate-500"
+                          />
+                        </div>
+                        {liveFileValidation && !liveFileValidation.ok && (
+                          <div className="border border-red-500 bg-red-950/60 px-2 py-1 text-[10px] text-red-200">
+                            {liveFileValidation.error}
+                          </div>
+                        )}
+                        {liveFileValidation?.ok && liveFileValidation.exists && (
+                          <label className="flex items-center gap-2 border border-amber-400 bg-amber-950/60 px-2 py-1 text-[10px] text-amber-100">
+                            <input
+                              type="checkbox"
+                              data-testid="explorer-overwrite-confirm"
+                              checked={newFileConfirmOverwrite}
+                              onChange={(e) => setNewFileConfirmOverwrite(e.target.checked)}
+                            />
+                            <span>
+                              <strong>{liveFileValidation.relativePath}</strong> already exists — confirm overwrite (saves a <code>.bak</code> snapshot first).
+                            </span>
+                          </label>
+                        )}
+                        {explorerCreateError && (
+                          <div className="border border-red-500 bg-red-950/60 px-2 py-1 text-[10px] text-red-200">
+                            {explorerCreateError}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleSubmitNewFile(false)}
+                            className="border border-black bg-[#FFFBEB] px-2 py-0.5 text-[10px] font-bold text-black hover:bg-[#E6E6FA]"
+                          >
+                            Create File
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleSubmitNewFile(true)}
+                            className="border border-black bg-[#2E1A47] px-2 py-0.5 text-[10px] font-bold text-[#FFFBEB] hover:bg-[#432668]"
+                          >
+                            Create &amp; Open in writr
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExplorerCreateMode('none');
+                              setExplorerCreateError(null);
+                            }}
+                            className="border border-black bg-[#0d0b14] px-2 py-0.5 text-[10px] text-slate-200 hover:bg-slate-800"
+                          >
+                            Cancel
+                          </button>
+                          {liveFileValidation?.ok && (
+                            <span className="ml-auto text-[10px] text-emerald-300">
+                              Path: {liveFileValidation.relativePath}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {explorerCreateMode === 'folder' && (
+                      <div
+                        data-testid="explorer-new-folder-composer"
+                        className="space-y-2 border-2 border-black bg-[#1E1E2E] p-2 font-mono text-[11px] text-[#E6E6FA]"
+                        style={{ boxShadow: '4px 4px 0px #000' }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-[#FFFBEB]">
+                            + New Folder → {newFolderParent ? `📁 ${newFolderParent}/` : '(vault root)/'}
+                          </span>
+                          {newFolderParent && (
+                            <button
+                              type="button"
+                              onClick={() => setNewFolderParent('')}
+                              className="border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[10px] text-[#C4B5FD] hover:bg-[#2E1A47]"
+                            >
+                              Use Root
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          aria-label="New folder name"
+                          value={newFolderName}
+                          onChange={(e) => {
+                            setNewFolderName(e.target.value);
+                            setExplorerCreateError(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleSubmitNewFolder();
+                            if (e.key === 'Escape') {
+                              setExplorerCreateMode('none');
+                              setExplorerCreateError(null);
+                            }
+                          }}
+                          placeholder="e.g. chapters or world-bible/factions"
+                          className="w-full border border-black bg-[#0d0b14] px-2 py-1 text-[11px] text-[#FFFBEB] placeholder:text-slate-500"
+                        />
+                        {liveFolderValidation && !liveFolderValidation.ok && (
+                          <div className="border border-red-500 bg-red-950/60 px-2 py-1 text-[10px] text-red-200">
+                            {liveFolderValidation.error}
+                          </div>
+                        )}
+                        {liveFolderValidation?.ok && liveFolderValidation.exists && (
+                          <div className="border border-amber-400 bg-amber-950/60 px-2 py-1 text-[10px] text-amber-100">
+                            Folder <strong>{liveFolderValidation.folderPath}</strong> already exists.
+                          </div>
+                        )}
+                        {explorerCreateError && (
+                          <div className="border border-red-500 bg-red-950/60 px-2 py-1 text-[10px] text-red-200">
+                            {explorerCreateError}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleSubmitNewFolder()}
+                            className="border border-black bg-[#E6E6FA] px-2 py-0.5 text-[10px] font-bold text-black hover:bg-[#FFFBEB]"
+                          >
+                            Create Folder
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExplorerCreateMode('none');
+                              setExplorerCreateError(null);
+                            }}
+                            className="border border-black bg-[#0d0b14] px-2 py-0.5 text-[10px] text-slate-200 hover:bg-slate-800"
+                          >
+                            Cancel
+                          </button>
+                          {liveFolderValidation?.ok && (
+                            <span className="ml-auto text-[10px] text-emerald-300">
+                              Path: {liveFolderValidation.folderPath}/
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     {isDrawerOpen && (
                       <div className="space-y-2 rounded-lg border border-[#8B5CF6]/25 bg-[#0d0b14] p-2">
                         <input
@@ -2133,17 +2567,36 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                                           >
                                             📁 {dir}
                                           </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              setNavScope({ kind: 'folder', path: dir });
-                                              setSelectedSubfolder(dir);
-                                              setActiveTab('writr');
-                                            }}
-                                            className="shrink-0 rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-1 py-0.5 text-[9px] text-[#FFFBEB]"
-                                          >
-                                            ✎ Write
-                                          </button>
+                                          <div className="flex shrink-0 items-center gap-1">
+                                            <button
+                                              type="button"
+                                              aria-label={`New file in ${dir}`}
+                                              onClick={() => openNewFileCreator(dir)}
+                                              className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-1 py-0.5 text-[9px] text-emerald-200"
+                                            >
+                                              + File
+                                            </button>
+                                            <button
+                                              type="button"
+                                              aria-label={`New subfolder in ${dir}`}
+                                              onClick={() => openNewFolderCreator(dir)}
+                                              className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-1 py-0.5 text-[9px] text-[#C4B5FD]"
+                                            >
+                                              + Dir
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setNavScope({ kind: 'folder', path: dir });
+                                                setSelectedSubfolder(dir);
+                                                setWritrInitialPath(null);
+                                                setActiveTab('writr');
+                                              }}
+                                              className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-1 py-0.5 text-[9px] text-[#FFFBEB]"
+                                            >
+                                              ✎ Write
+                                            </button>
+                                          </div>
                                         </div>
                                       ))}
                                     </div>
@@ -2151,7 +2604,9 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                                 </div>
                               ) : visibleTree.length === 0 ? (
                                 <div className="rounded border border-slate-800 bg-[#151221] p-2 text-[10px] text-slate-400">
-                                  No matching folders.
+                                  {files.length === 0 && createdFolders.length === 0
+                                    ? 'No folders yet. Use + New File or + New Folder above to start in this vault.'
+                                    : 'No matching folders.'}
                                 </div>
                               ) : (
                                 <ul className="space-y-0.5" role="tree" aria-label="Vault Folder Tree">
@@ -2205,6 +2660,7 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                                         onClick={() => {
                                           setNavScope({ kind: 'tag', tag: vf.tag });
                                           setSelectedSubfolder('all');
+                                          setWritrInitialPath(null);
                                           setActiveTab('writr');
                                         }}
                                         className="shrink-0 rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-1.5 py-0.5 text-[9px] font-semibold text-[#FFFBEB] hover:bg-[#8B5CF6]/30"
@@ -2978,9 +3434,11 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
             onOpenFlyingCarpet={isCarpetEnabled ? () => setActiveTab('carpet') : undefined}
             activeScopeDir={navScope.kind === 'folder' ? navScope.path : null}
             activeTagFilter={navScope.kind === 'tag' ? navScope.tag : null}
+            initialPath={writrInitialPath}
             onClearScope={() => {
               setNavScope({ kind: 'all' });
               setSelectedSubfolder('all');
+              setWritrInitialPath(null);
             }}
           />
         )}

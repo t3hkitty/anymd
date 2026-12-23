@@ -556,3 +556,248 @@ export function filterFilesByVaultrTag(
     allowed.has(normalizeVaultRelPath(f.relativePath || f.name).toLowerCase())
   );
 }
+
+/* -------------------------------------------------------------------------- */
+/*  5. Safe New File & New Folder Validation / Default Content Templates      */
+/* -------------------------------------------------------------------------- */
+
+export type QuickNewFileKind = 'md' | 'yaml' | 'custom';
+
+export interface ValidateNewFileResult {
+  ok: boolean;
+  relativePath: string;
+  exists: boolean;
+  error?: string;
+}
+
+export interface ValidateNewFolderResult {
+  ok: boolean;
+  folderPath: string;
+  exists: boolean;
+  error?: string;
+}
+
+const FORBIDDEN_PATH_CHARS_RE = /[<>:"|?*\x00-\x1f]/;
+
+function checkRawPathSafety(
+  raw: string,
+  label: 'file' | 'folder'
+): string | null {
+  if (/^[A-Za-z]:/.test(raw) || /^[\\/]/.test(raw)) {
+    return `Absolute or drive-prefixed ${label} paths are not allowed.`;
+  }
+  const slashNorm = raw.replace(/\\/g, '/');
+  const rawSegments = slashNorm.split('/');
+  if (rawSegments.some((seg) => seg === '..')) {
+    return 'Path traversal ("..") is not allowed.';
+  }
+  if (rawSegments.some((seg) => seg === '.')) {
+    return 'Relative dot segment (".") is not allowed.';
+  }
+  if (FORBIDDEN_PATH_CHARS_RE.test(raw)) {
+    return `Forbidden character in ${label} name (< > : " | ? * or control chars).`;
+  }
+  return null;
+}
+
+export function validateNewVaultFilePath(options: {
+  rawName: string;
+  targetDir?: string | null;
+  kind?: QuickNewFileKind;
+  existingFiles: PickedVaultFile[];
+}): ValidateNewFileResult {
+  const rawName = String(options.rawName || '').trim();
+  if (!rawName) {
+    return { ok: false, relativePath: '', exists: false, error: 'Enter a file name.' };
+  }
+
+  const nameSafetyErr = checkRawPathSafety(rawName, 'file');
+  if (nameSafetyErr) {
+    return { ok: false, relativePath: '', exists: false, error: nameSafetyErr };
+  }
+
+  if (/[\\/]$/.test(rawName)) {
+    return {
+      ok: false,
+      relativePath: '',
+      exists: false,
+      error: 'File name must not end with a slash.',
+    };
+  }
+
+  const kind: QuickNewFileKind = options.kind ?? 'md';
+  if (kind === 'custom' && rawName.endsWith('.')) {
+    return {
+      ok: false,
+      relativePath: '',
+      exists: false,
+      error: 'Custom file name must not end with a dot.',
+    };
+  }
+
+  const rawDir =
+    options.targetDir && options.targetDir !== 'all' ? String(options.targetDir).trim() : '';
+  if (rawDir) {
+    const dirSafetyErr = checkRawPathSafety(rawDir, 'folder');
+    if (dirSafetyErr) {
+      return { ok: false, relativePath: '', exists: false, error: dirSafetyErr };
+    }
+  }
+
+  const cleanDir = rawDir ? normalizeVaultRelPath(rawDir) : '';
+  const cleanNameParts = rawName
+    .replace(/\\/g, '/')
+    .replace(/\/+/g, '/')
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (cleanNameParts.length === 0) {
+    return { ok: false, relativePath: '', exists: false, error: 'Enter a file name.' };
+  }
+
+  let baseName = cleanNameParts[cleanNameParts.length - 1];
+  const baseLower = baseName.toLowerCase();
+
+  if (/\.(bak|tmp)$/i.test(baseLower)) {
+    return {
+      ok: false,
+      relativePath: '',
+      exists: false,
+      error: 'Reserved backup/temp suffix (.bak / .tmp) is not allowed.',
+    };
+  }
+
+  if (kind === 'md') {
+    if (!baseLower.endsWith('.md') && !baseLower.endsWith('.markdown')) {
+      baseName = `${baseName}.md`;
+    }
+  } else if (kind === 'yaml') {
+    if (!baseLower.endsWith('.yaml') && !baseLower.endsWith('.yml')) {
+      baseName = `${baseName}.yaml`;
+    }
+  }
+
+  if (/\.(bak|tmp)$/i.test(baseName)) {
+    return {
+      ok: false,
+      relativePath: '',
+      exists: false,
+      error: 'Reserved backup/temp suffix (.bak / .tmp) is not allowed.',
+    };
+  }
+
+  const nestedPrefix = cleanNameParts.slice(0, -1).join('/');
+  const relParts = [cleanDir, nestedPrefix, baseName].filter(Boolean);
+  const relativePath = normalizeVaultRelPath(relParts.join('/'));
+
+  const targetLower = relativePath.toLowerCase();
+  const exists = (options.existingFiles || []).some(
+    (f) => normalizeVaultRelPath(f.relativePath).toLowerCase() === targetLower
+  );
+
+  return { ok: true, relativePath, exists };
+}
+
+export function validateNewVaultFolderPath(options: {
+  rawName: string;
+  parentDir?: string | null;
+  existingFolders: readonly string[];
+}): ValidateNewFolderResult {
+  const rawName = String(options.rawName || '').trim();
+  if (!rawName) {
+    return { ok: false, folderPath: '', exists: false, error: 'Enter a folder name.' };
+  }
+
+  const nameSafetyErr = checkRawPathSafety(rawName, 'folder');
+  if (nameSafetyErr) {
+    return { ok: false, folderPath: '', exists: false, error: nameSafetyErr };
+  }
+
+  const rawParent =
+    options.parentDir && options.parentDir !== 'all' ? String(options.parentDir).trim() : '';
+  if (rawParent) {
+    const parentSafetyErr = checkRawPathSafety(rawParent, 'folder');
+    if (parentSafetyErr) {
+      return { ok: false, folderPath: '', exists: false, error: parentSafetyErr };
+    }
+  }
+
+  const cleanParent = rawParent ? normalizeVaultRelPath(rawParent) : '';
+  const cleanName = normalizeVaultRelPath(
+    rawName
+      .replace(/\\/g, '/')
+      .split('/')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join('/')
+  );
+
+  if (!cleanName) {
+    return { ok: false, folderPath: '', exists: false, error: 'Enter a folder name.' };
+  }
+
+  const folderPath = normalizeVaultRelPath([cleanParent, cleanName].filter(Boolean).join('/'));
+  const targetLower = folderPath.toLowerCase();
+  const exists = (options.existingFolders || []).some(
+    (d) => normalizeVaultRelPath(d).toLowerCase() === targetLower
+  );
+
+  return { ok: true, folderPath, exists };
+}
+
+export function buildDefaultNewFileContent(
+  relativePath: string,
+  options?: { tags?: readonly string[]; title?: string }
+): string {
+  const clean = normalizeVaultRelPath(relativePath);
+  const fileName = clean.split('/').pop() || clean || 'untitled.md';
+  const dotIdx = fileName.lastIndexOf('.');
+  const stem = dotIdx > 0 ? fileName.slice(0, dotIdx) : fileName;
+  const derivedTitle = (options?.title ?? stem.replace(/[-_]+/g, ' ').trim()) || 'Untitled';
+  const lower = fileName.toLowerCase();
+
+  const seenTags = new Set<string>();
+  const cleanTags: string[] = [];
+  for (const raw of options?.tags ?? []) {
+    const t = normalizeTagToken(raw);
+    if (!t) continue;
+    const key = t.toLowerCase();
+    if (seenTags.has(key)) continue;
+    seenTags.add(key);
+    cleanTags.push(t);
+  }
+  const tagsLiteral = cleanTags.map((t) => JSON.stringify(t)).join(', ');
+
+  if (lower.endsWith('.yaml') || lower.endsWith('.yml')) {
+    return [
+      '---',
+      'schema: "anymd/core_file"',
+      `title: ${JSON.stringify(derivedTitle)}`,
+      'status: "active"',
+      `tags: [${tagsLiteral}]`,
+      '---',
+      '',
+    ].join('\n');
+  }
+
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
+    return [
+      '---',
+      `title: ${JSON.stringify(derivedTitle)}`,
+      'status: "draft"',
+      `tags: [${tagsLiteral}]`,
+      '---',
+      '',
+      `# ${derivedTitle}`,
+      '',
+      '',
+    ].join('\n');
+  }
+
+  if (lower.endsWith('.json')) {
+    return '{}\n';
+  }
+
+  return `# ${derivedTitle}\n`;
+}

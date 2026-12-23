@@ -864,3 +864,162 @@ export function bakeScrollScriptDocument(
     resolvedAliasCount,
   };
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Interactive Token Hit-Testing, Conversion & Deletion Helpers              */
+/* -------------------------------------------------------------------------- */
+
+export type InteractiveScrollTokenKind = 'note' | 'alias' | 'plus' | 'rng';
+
+export interface InteractiveScrollToken {
+  kind: InteractiveScrollTokenKind;
+  raw: string;
+  start: number;
+  end: number;
+  innerStart: number;
+  innerEnd: number;
+  label: string;
+  resolved?: boolean;
+}
+
+/**
+ * Finds the interactive ScrollScript token (`{[...]}`, `$rng:<pool>$`, `@alias`, `+name`)
+ * containing `offset` (half-open `[startOffset, endOffset)`). Uses `parseScrollScript`
+ * so normal prose, emails, `+1` phone numbers, math `+`, slash commands, and fenced code
+ * blocks safely return `null`.
+ */
+export function findScrollScriptTokenAtOffset(
+  markdown: string,
+  offset: number,
+  entities: Record<string, ScrollEntity> = {},
+  preParsed?: ScrollScriptParseResult
+): InteractiveScrollToken | null {
+  const src = String(markdown ?? '');
+  if (!src || !Number.isFinite(offset) || offset < 0 || offset >= src.length) {
+    return null;
+  }
+
+  const parsed = preParsed ?? parseScrollScript(src, entities);
+
+  for (const n of parsed.scrollNotes) {
+    if (offset >= n.startOffset && offset < n.endOffset) {
+      const innerStart = Math.min(n.endOffset, n.startOffset + 2);
+      const innerEnd = Math.max(innerStart, n.endOffset - 2);
+      return {
+        kind: 'note',
+        raw: n.raw,
+        start: n.startOffset,
+        end: n.endOffset,
+        innerStart,
+        innerEnd,
+        label: n.inner,
+      };
+    }
+  }
+
+  for (const r of parsed.rngTokens) {
+    if (offset >= r.startOffset && offset < r.endOffset) {
+      const innerStart = Math.min(r.endOffset, r.startOffset + 5);
+      const innerEnd = Math.max(innerStart, r.endOffset - 1);
+      return {
+        kind: 'rng',
+        raw: r.raw,
+        start: r.startOffset,
+        end: r.endOffset,
+        innerStart,
+        innerEnd,
+        label: r.pool,
+      };
+    }
+  }
+
+  for (const a of parsed.aliases) {
+    if (offset >= a.startOffset && offset < a.endOffset) {
+      return {
+        kind: 'alias',
+        raw: a.raw,
+        start: a.startOffset,
+        end: a.endOffset,
+        innerStart: Math.min(a.endOffset, a.startOffset + 1),
+        innerEnd: a.endOffset,
+        label: a.alias,
+        resolved: a.resolved,
+      };
+    }
+  }
+
+  for (const p of parsed.plusTokens) {
+    if (offset >= p.startOffset && offset < p.endOffset) {
+      return {
+        kind: 'plus',
+        raw: p.raw,
+        start: p.startOffset,
+        end: p.endOffset,
+        innerStart: Math.min(p.endOffset, p.startOffset + 1),
+        innerEnd: p.endOffset,
+        label: p.name,
+      };
+    }
+  }
+
+  return null;
+}
+
+export function toScrollIdentifier(raw: string): string {
+  let clean = String(raw || '').trim();
+  if (clean.startsWith('{[') && clean.endsWith(']}')) {
+    clean = clean.slice(2, -2).trim();
+  }
+  if (clean.startsWith('$rng:') && clean.endsWith('$')) {
+    clean = clean.slice(5, -1).trim();
+  }
+  clean = clean.replace(/^[@+]+/, '').trim();
+  if (clean.includes('|')) {
+    clean = clean.split('|')[0].trim();
+  }
+  clean = clean
+    .replace(/[^A-Za-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (!clean || !/^[A-Za-z]/.test(clean)) {
+    return `token_${clean || 'item'}`;
+  }
+  return clean;
+}
+
+export function convertScrollScriptToken(
+  markdown: string,
+  token: InteractiveScrollToken,
+  target: 'alias' | 'plus' | 'note'
+): { nextText: string; replacement: string; start: number; end: number } {
+  const src = String(markdown ?? '');
+  const baseLabel = (token.label || token.raw).trim();
+  let replacement: string;
+  if (target === 'alias') {
+    replacement = `@${toScrollIdentifier(baseLabel)}`;
+  } else if (target === 'plus') {
+    replacement = `+${toScrollIdentifier(baseLabel)}`;
+  } else {
+    const noteBody = baseLabel || toScrollIdentifier(token.raw);
+    replacement = `{[${noteBody}]}`;
+  }
+
+  const nextText = `${src.slice(0, token.start)}${replacement}${src.slice(token.end)}`;
+  return {
+    nextText,
+    replacement,
+    start: token.start,
+    end: token.start + replacement.length,
+  };
+}
+
+export function deleteScrollScriptToken(
+  markdown: string,
+  token: InteractiveScrollToken
+): { nextText: string; caretOffset: number } {
+  const src = String(markdown ?? '');
+  const before = src.slice(0, token.start);
+  const after = src.slice(token.end);
+  const collapseSpace = before.endsWith(' ') && after.startsWith(' ');
+  const nextText = `${before}${collapseSpace ? after.slice(1) : after}`;
+  return { nextText, caretOffset: token.start };
+}
