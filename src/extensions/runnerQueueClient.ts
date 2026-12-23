@@ -10,6 +10,8 @@ export type RunnerToolName = 'rclone' | 'pandoc' | 'libreoffice' | 'rnote-cli';
 export interface RunnerToolStatus {
   available: boolean;
   path: string | null;
+  status?: 'available' | 'unavailable';
+  note?: string | null;
 }
 
 export interface RunnerCapabilitiesResponse {
@@ -21,7 +23,10 @@ export interface RunnerJobRecord {
   id: string;
   tool: RunnerToolName;
   args: string[];
-  status: 'ok' | 'error' | 'tool_missing' | 'timeout';
+  status: 'ok' | 'error' | 'unavailable' | 'skipped' | 'tool_missing' | 'timeout';
+  availability?: 'available' | 'unavailable';
+  skipped?: boolean;
+  binary?: string;
   returncode: number;
   stdout: string;
   stderr: string;

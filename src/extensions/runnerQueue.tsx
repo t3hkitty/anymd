@@ -61,7 +61,9 @@ export const RunnerQueuePanel: React.FC = () => {
       setStatusMsg(
         result.status === 'ok'
           ? `✨ ${result.tool} finished (${result.duration_ms}ms)`
-          : `⏳ ${result.tool} returned ${result.status}: ${result.stderr}`
+          : result.status === 'skipped'
+            ? `⏳ ${result.tool} skipped (unavailable): ${result.stderr}`
+            : `⏳ ${result.tool} returned ${result.status}: ${result.stderr}`
       );
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Job submission failed');
@@ -111,9 +113,12 @@ export const RunnerQueuePanel: React.FC = () => {
             return (
               <div key={t} className="border border-black bg-[#1E1E2E] p-2 text-[11px]">
                 <div className="font-bold text-[#FFFBEB]">{t}</div>
-                <div className="text-[10px]">
-                  {info?.available ? `✨ ${info.path}` : '⏳ not installed'}
+                <div className="text-[10px] break-all">
+                  {info?.available ? `✨ ${info.path}` : `⏳ ${info?.status ?? 'unavailable'}`}
                 </div>
+                {!info?.available && info?.note && (
+                  <div className="mt-0.5 text-[9px] text-amber-200">{info.note}</div>
+                )}
               </div>
             );
           })}
@@ -171,10 +176,11 @@ export const RunnerQueuePanel: React.FC = () => {
               <div key={j.id} className="border border-black bg-[#2E1A47] p-1.5 text-[10px]">
                 <div className="flex justify-between font-bold text-[#FFFBEB]">
                   <span>
-                    {j.status === 'ok' ? '✨' : '⏳'} {j.tool} {j.args.join(' ')}
+                    {j.status === 'ok' ? '✨' : j.status === 'skipped' ? '⏭️' : '⏳'} {j.tool}{' '}
+                    {j.args.join(' ')}
                   </span>
                   <span>
-                    rc={j.returncode} · {j.duration_ms}ms
+                    {j.status} · rc={j.returncode} · {j.duration_ms}ms
                   </span>
                 </div>
                 {j.stderr && <pre className="mt-1 whitespace-pre-wrap text-amber-200">{j.stderr}</pre>}
