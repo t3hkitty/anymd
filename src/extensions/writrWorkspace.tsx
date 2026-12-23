@@ -2,6 +2,10 @@ import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'rea
 import { AnymdHookRegistry } from '../anymd-core/AnymdHooks';
 import type { PickedVaultFile } from '../utils/localFilePicker';
 import {
+  filterFilesByVaultrTag,
+  normalizeVaultRelPath,
+} from '../utils/vaultNavigation';
+import {
   atomicBulkCommit,
   atomicUpsertVaultFile,
   createManualBakSnapshot,
@@ -128,13 +132,21 @@ export interface WritrWorkspaceProps {
   files: PickedVaultFile[];
   onFilesChange: (nextFiles: PickedVaultFile[]) => void;
   onOpenFlyingCarpet?: () => void;
+  activeScopeDir?: string | null;
+  activeTagFilter?: string | null;
+  onClearScope?: () => void;
 }
 
 export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
   files,
   onFilesChange,
   onOpenFlyingCarpet,
+  activeScopeDir,
+  activeTagFilter,
+  onClearScope,
 }) => {
+  const cleanScopeDir =
+    activeScopeDir && activeScopeDir !== 'all' ? normalizeVaultRelPath(activeScopeDir) : '';
   const initialJrnlPath = useMemo(() => formatJrnlrTimestamp().path, []);
   const [onboarding, setOnboarding] = useState<WritrOnboardingState>(() =>
     loadOnboardingState(initialJrnlPath)
@@ -157,12 +169,24 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
   const [newTabTitle, setNewTabTitle] = useState('');
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   const [editingTabTitle, setEditingTabTitle] = useState('');
-  const [entities, setEntities] = useState<Record<string, ScrollEntity>>(() => {
-    const entFile = files.find(
-      (f) => f.relativePath.replace(/\\/g, '/').toLowerCase() === 'entities.yaml'
+  const resolveScopedEntitiesFile = (
+    list: PickedVaultFile[],
+    scopeDir: string
+  ): PickedVaultFile | undefined => {
+    if (scopeDir) {
+      const scopedTarget = `${scopeDir}/entities.yaml`.toLowerCase();
+      const scopedEnt = list.find(
+        (f) => normalizeVaultRelPath(f.relativePath).toLowerCase() === scopedTarget
+      );
+      if (scopedEnt) return scopedEnt;
+    }
+    return list.find(
+      (f) => normalizeVaultRelPath(f.relativePath).toLowerCase() === 'entities.yaml'
     );
-    return parseEntitiesYaml(entFile?.content || '');
-  });
+  };
+  const [entities, setEntities] = useState<Record<string, ScrollEntity>>(() =>
+    parseEntitiesYaml(resolveScopedEntitiesFile(files, cleanScopeDir)?.content || '')
+  );
   const [aliasMode, setAliasMode] = useState<AliasExpansionMode>('live_until_bake');
   const [focusBox, setFocusBox] = useState(false);
   const [isCandleOpen, setIsCandleOpen] = useState(false);
@@ -199,13 +223,11 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
 
   // Keep entities synced whenever vault entities.yaml changes externally (e.g. Flying Carpet / Candle Room)
   useEffect(() => {
-    const entFile = files.find(
-      (f) => f.relativePath.replace(/\\/g, '/').toLowerCase() === 'entities.yaml'
-    );
+    const entFile = resolveScopedEntitiesFile(files, cleanScopeDir);
     if (entFile) {
       setEntities(parseEntitiesYaml(entFile.content || ''));
     }
-  }, [files]);
+  }, [files, cleanScopeDir]);
 
   useEffect(() => {
     saveSurfaceConfig(surface);
@@ -221,16 +243,54 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [focusBox, isCandleOpen, isBakeOpen]);
 
-  const mdFiles = useMemo(
-    () =>
-      files
-        .filter((f) => {
-          const lower = f.relativePath.toLowerCase();
-          return lower.endsWith('.md') && !lower.endsWith('.bak');
-        })
-        .sort((a, b) => a.relativePath.localeCompare(b.relativePath)),
-    [files]
-  );
+  const mdFiles = useMemo(() => {
+    const pool = activeTagFilter ? filterFilesByVaultrTag(files, activeTagFilter) : files;
+    const scopeLower = cleanScopeDir.toLowerCase();
+    return pool
+      .filter((f) => {
+        const norm = normalizeVaultRelPath(f.relativePath);
+        const lower = norm.toLowerCase();
+        if (!lower.endsWith('.md') || lower.endsWith('.bak')) return false;
+        if (!activeTagFilter && scopeLower) {
+          return lower === scopeLower || lower.startsWith(`${scopeLower}/`);
+        }
+        return true;
+      })
+      .sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+  }, [files, cleanScopeDir, activeTagFilter]);
+
+  useEffect(() => {
+    if (!cleanScopeDir && !activeTagFilter) return;
+    const activeLower = normalizeVaultRelPath(activePath).toLowerCase();
+    if (mdFiles.length > 0) {
+      const stillInScope = mdFiles.some(
+        (f) => normalizeVaultRelPath(f.relativePath).toLowerCase() === activeLower
+      );
+      if (!stillInScope) {
+        const target = mdFiles[0];
+        const nextTabs = parseDocTabs(target.content || '');
+        setActivePath(target.relativePath);
+        setDocTabs(nextTabs);
+        setActiveTabId(nextTabs[0].id);
+        setStatusMsg(
+          activeTagFilter
+            ? `🏷️ Opened ${target.relativePath} in #${activeTagFilter}`
+            : `📁 Opened ${target.relativePath} in ${cleanScopeDir}`
+        );
+      }
+      return;
+    }
+    if (cleanScopeDir) {
+      const info = formatJrnlrTimestamp();
+      const targetPath = `${cleanScopeDir}/${info.stamp}.md`;
+      const starter = `# ${info.stamp} — ${cleanScopeDir}\n\n`;
+      const nextTabs = parseDocTabs(starter);
+      setActivePath(targetPath);
+      setDocTabs(nextTabs);
+      setActiveTabId(nextTabs[0].id);
+      setStatusMsg(`📁 Ready to write in ${cleanScopeDir} (${targetPath})`);
+    }
+  }, [cleanScopeDir, activeTagFilter]);
 
   const parsed = useMemo(() => parseScrollScript(draft, entities), [draft, entities]);
   const highlightSegments = useMemo(
@@ -333,22 +393,25 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
 
   const handleCreateTodayJournal = async () => {
     const info = formatJrnlrTimestamp();
-    const initialBody = `# ${info.stamp} — Journal Entry\n\n`;
-    const res = await atomicUpsertVaultFile(files, info.path, initialBody, {
+    const targetPath = cleanScopeDir ? `${cleanScopeDir}/${info.stamp}.md` : info.path;
+    const cleanTag = (activeTagFilter || '').trim().replace(/^#+/, '');
+    const frontmatter = cleanTag ? `---\ntags: [${cleanTag}]\n---\n\n` : '';
+    const initialBody = `${frontmatter}# ${info.stamp} — Journal Entry\n\n`;
+    const res = await atomicUpsertVaultFile(files, targetPath, initialBody, {
       reason: 'writr_new_journal',
     });
-    AnymdHookRegistry.trigger('onNoteCreated', { path: info.path, source: 'writr-core' });
+    AnymdHookRegistry.trigger('onNoteCreated', { path: targetPath, source: 'writr-core' });
     const nextTabs = parseDocTabs(initialBody);
     onFilesChange(res.nextFiles);
-    setActivePath(info.path);
+    setActivePath(targetPath);
     setDocTabs(nextTabs);
     setActiveTabId(nextTabs[0].id);
     updateOnboarding({
       step: onboarding.step === 'open' ? 'save' : onboarding.step,
-      activePath: info.path,
+      activePath: targetPath,
     });
     setStatusMsg(
-      `✨ Created ${info.path} (checksum ${res.checksum.slice(0, 8)}${res.persistedToFsa ? ' · FSA disk' : ' · localStorage mirror'})`
+      `✨ Created ${targetPath} (checksum ${res.checksum.slice(0, 8)}${res.persistedToFsa ? ' · FSA disk' : ' · localStorage mirror'})`
     );
     restoreCursor(initialBody.length);
   };
@@ -643,6 +706,22 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
             <code className="border border-black bg-[#1E1E2E] px-1.5 py-0.5 text-[10px] text-[#FFFBEB]">
               {activePath}
             </code>
+            {(cleanScopeDir || activeTagFilter) && (
+              <span className="inline-flex items-center gap-1 border border-black bg-[#E6E6FA] px-1.5 py-0.5 text-[10px] font-bold text-black">
+                <span>
+                  {activeTagFilter ? `🏷️ Tag: #${activeTagFilter}` : `📁 Scope: ${cleanScopeDir}`}
+                </span>
+                {onClearScope && (
+                  <button
+                    type="button"
+                    onClick={onClearScope}
+                    className="rounded-none border border-black bg-[#FFFBEB] px-1 text-[9px] font-bold text-black"
+                  >
+                    × All Vault
+                  </button>
+                )}
+              </span>
+            )}
             <button
               type="button"
               onClick={() => void handleCreateTodayJournal()}

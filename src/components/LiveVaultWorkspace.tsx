@@ -24,6 +24,8 @@ import {
   loadSubfolderMode,
   saveSubfolderMode,
   rescanLastDirectoryHandle,
+  getLastSkippedDirs,
+  scanSkippedSubfolderHandle,
   linkAltFiletypeFiles,
   runFullScanAndGenerateSidecars,
   getLeafSubfolders,
@@ -31,6 +33,20 @@ import {
   type SubfolderMode,
   type PickedVaultFile,
 } from '../utils/localFilePicker';
+import {
+  buildFolderTree,
+  collectAllFolderPaths,
+  extractVaultrTagVirtualFolders,
+  filterFilesByVaultrTag,
+  filterFolderTree,
+  formatVaultrUri,
+  loadScanIgnoreDirs,
+  normalizeVaultRelPath,
+  resetScanIgnoreDirs,
+  saveScanIgnoreDirs,
+  type FolderTreeNode,
+} from '../utils/vaultNavigation';
+import { atomicUpsertVaultFile } from '../extensions/atomicFlatFile';
 import {
   parseYamlFrontmatter,
   stringifyYamlFrontmatter,
@@ -130,9 +146,11 @@ interface LiveVaultWorkspaceProps {
   onOpenOnboarding: () => void;
   onOpenSettings: () => void;
   onFilesLoaded: (files: PickedVaultFile[]) => void;
+  requestedTab?: { tab: WorkspaceTab; nonce: number } | null;
+  onActiveTabChange?: (tab: WorkspaceTab) => void;
 }
 
-type WorkspaceTab =
+export type WorkspaceTab =
   | 'vault'
   | 'writr'
   | 'bujo'
@@ -144,11 +162,18 @@ type WorkspaceTab =
   | 'anyzip'
   | 'kittlibr';
 
+type VaultNavScope =
+  | { kind: 'all' }
+  | { kind: 'folder'; path: string }
+  | { kind: 'tag'; tag: string };
+
 export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
   files,
   onOpenOnboarding,
   onOpenSettings,
   onFilesLoaded,
+  requestedTab,
+  onActiveTabChange,
 }) => {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('vault');
   const [selectedPath, setSelectedPath] = useState<string | null>(
@@ -190,6 +215,11 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
     loadSubfolderMode()
   );
   const [selectedSubfolder, setSelectedSubfolder] = useState<string>('all');
+  const [navScope, setNavScope] = useState<VaultNavScope>({ kind: 'all' });
+  const [scanIgnoreDirs, setScanIgnoreDirs] = useState<string[]>(() => loadScanIgnoreDirs());
+  const [newIgnoreInput, setNewIgnoreInput] = useState('');
+  const [skippedDirs, setSkippedDirs] = useState<string[]>(() => getLastSkippedDirs());
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
   const [altFoldersMap, setAltFoldersMap] = useState<Record<string, string>>(() =>
     loadVaultAltFiletypeFolders()
   );
@@ -227,6 +257,7 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
 
   const handleSelectSubfolder = async (dir: string) => {
     setSelectedSubfolder(dir);
+    setNavScope(dir === 'all' ? { kind: 'all' } : { kind: 'folder', path: dir });
     if (dir === 'all' || scannedFolderPathsRef.current.has(dir)) return;
     const currentRemote = loadActiveRemoteSource();
     const remoteName =
@@ -276,15 +307,31 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
 
   const activeRemote = loadActiveRemoteSource();
   const subfolders = extractSubfolders(files, activeRemote?.dirs ?? []);
-  const vaultKey = selectedSubfolder !== 'all' ? selectedSubfolder : 'root';
-  const linkedAltFolder = altFoldersMap[vaultKey] ?? '';
-  const rawScopedFiles = applySubfolderScope(
-    files,
-    selectedSubfolder,
-    subfolderMode,
-    chosenFolderLabel,
-    linkedAltFolder
+  const effectiveSkippedDirs = useMemo(
+    () =>
+      Array.from(
+        new Set([...skippedDirs, ...(activeRemote?.ignoredDirs ?? [])].filter(Boolean))
+      ).sort(),
+    [skippedDirs, activeRemote?.ignoredDirs]
   );
+  const folderTree = useMemo(
+    () => buildFolderTree(files, activeRemote?.dirs ?? [], effectiveSkippedDirs),
+    [files, activeRemote?.dirs, effectiveSkippedDirs]
+  );
+  const tagVirtualFolders = useMemo(() => extractVaultrTagVirtualFolders(files), [files]);
+
+  const vaultKey = navScope.kind === 'folder' ? navScope.path : selectedSubfolder !== 'all' ? selectedSubfolder : 'root';
+  const linkedAltFolder = altFoldersMap[vaultKey] ?? '';
+  const rawScopedFiles =
+    navScope.kind === 'tag'
+      ? filterFilesByVaultrTag(files, navScope.tag, tagVirtualFolders)
+      : applySubfolderScope(
+          files,
+          navScope.kind === 'folder' ? navScope.path : selectedSubfolder,
+          subfolderMode,
+          chosenFolderLabel,
+          linkedAltFolder
+        );
   const scopedFiles = rawScopedFiles.filter((f) => {
     if (assetMedium === 'all') return true;
     const isPhysical =
@@ -300,6 +347,35 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
     files.find((f) => f.relativePath === selectedPath) ??
     scopedFiles[0] ??
     null;
+
+  useEffect(() => {
+    if (requestedTab) {
+      setActiveTab(requestedTab.tab);
+    }
+  }, [requestedTab]);
+
+  useEffect(() => {
+    onActiveTabChange?.(activeTab);
+  }, [activeTab, onActiveTabChange]);
+
+  useEffect(() => {
+    const openWritr = () => setActiveTab('writr');
+    window.addEventListener('anymd:open-writr', openWritr);
+    return () => window.removeEventListener('anymd:open-writr', openWritr);
+  }, []);
+
+  // Auto-expand a single outer wrapper folder (e.g. `meow-vault`) so children like `No-kun` show immediately
+  useEffect(() => {
+    if (folderTree.length === 1 && folderTree[0].children.length > 0) {
+      const rootPath = folderTree[0].path;
+      setExpandedFolders((prev) => {
+        if (prev.has(rootPath)) return prev;
+        const next = new Set(prev);
+        next.add(rootPath);
+        return next;
+      });
+    }
+  }, [folderTree]);
 
   useEffect(() => {
     const onPrefsUpdated = () => {
@@ -463,7 +539,7 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
     setSaveToast(null);
   };
 
-  const handleSaveSelectedFile = () => {
+  const handleSaveSelectedFile = async () => {
     if (!selectedFile) return;
     const { metadata } = parseYamlFrontmatter(selectedFile.content || '');
     const nextMeta = {
@@ -476,19 +552,23 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
         .filter(Boolean),
     };
     const nextContent = stringifyYamlFrontmatter(nextMeta, editBody);
-    const updatedFile: PickedVaultFile = {
-      ...selectedFile,
-      content: nextContent,
-      size: nextContent.length,
-      isAnymdDb: true,
-    };
-    const updatedFiles = files.map((f) =>
-      f.relativePath === selectedFile.relativePath ? updatedFile : f
+    const res = await atomicUpsertVaultFile(files, selectedFile.relativePath, nextContent, {
+      reason: 'vault_editor_save',
+    });
+    const savedEntry = res.nextFiles.find(
+      (f) =>
+        normalizeVaultRelPath(f.relativePath).toLowerCase() ===
+        normalizeVaultRelPath(selectedFile.relativePath).toLowerCase()
     );
-    patchLocalSidecarBucketItem(chosenFolderLabel || 'active-vault', updatedFile);
-    onFilesLoaded(updatedFiles);
+    if (savedEntry) {
+      patchLocalSidecarBucketItem(chosenFolderLabel || 'active-vault', {
+        ...savedEntry,
+        isAnymdDb: true,
+      });
+    }
+    onFilesLoaded(res.nextFiles);
     setIsDirty(false);
-    setSaveToast('Saved ✓');
+    setSaveToast(res.bakPath ? 'Saved (.bak snapshot created) ✓' : 'Saved ✓');
   };
 
   const handleRefreshVault = async () => {
@@ -506,7 +586,7 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
         const rescanned = await rescanLastDirectoryHandle();
         if (rescanned !== null) {
           setLostHandleWarning(null);
-          handleLoaded(rescanned);
+          handleLoaded(rescanned, undefined, { skippedDirs: getLastSkippedDirs() });
         } else {
           try {
             localStorage.setItem('anymd_last_picked_files_v1', JSON.stringify(files));
@@ -552,31 +632,119 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
     [files, activeRemote?.remote]
   );
 
-  const handleLoaded = (next: PickedVaultFile[]) => {
+  const handleLoaded = (
+    next: PickedVaultFile[],
+    explicitLabel?: string,
+    meta?: { skippedDirs?: string[] }
+  ) => {
+    if (meta?.skippedDirs) {
+      setSkippedDirs(meta.skippedDirs);
+    }
     if (next.length > 0) {
-      setSelectedPath(next[0].relativePath);
-      const topFolder = next[0].relativePath.includes('/')
-        ? next[0].relativePath.split('/')[0]
-        : 'Picked Files';
-      setChosenFolderLabel(topFolder);
-      saveStickyPrefs(CHOSEN_FOLDER_LABEL_KEY, topFolder);
+      setSelectedPath((prev) =>
+        prev && next.some((f) => f.relativePath === prev) ? prev : next[0].relativePath
+      );
+      if (explicitLabel && explicitLabel.trim()) {
+        const cleanLabel = explicitLabel.trim();
+        if (cleanLabel !== chosenFolderLabel) {
+          setNavScope({ kind: 'all' });
+          setSelectedSubfolder('all');
+        }
+        setChosenFolderLabel(cleanLabel);
+        saveStickyPrefs(CHOSEN_FOLDER_LABEL_KEY, cleanLabel);
+      } else {
+        const roots = new Set<string>();
+        let hasSlash = false;
+        for (const f of next) {
+          const norm = normalizeVaultRelPath(f.relativePath);
+          const idx = norm.indexOf('/');
+          if (idx > 0) {
+            hasSlash = true;
+            roots.add(norm.slice(0, idx));
+          }
+        }
+        if (hasSlash && roots.size === 1) {
+          const sharedRoot = Array.from(roots)[0];
+          setChosenFolderLabel(sharedRoot);
+          saveStickyPrefs(CHOSEN_FOLDER_LABEL_KEY, sharedRoot);
+        }
+      }
     }
     onFilesLoaded(next);
+  };
+
+  const handleWritrFilesChange = (next: PickedVaultFile[]) => {
+    onFilesLoaded(next);
+  };
+
+  const handleIncludeIgnoredDir = async (dirPath: string) => {
+    const cleanDir = normalizeVaultRelPath(dirPath);
+    if (!cleanDir) return;
+    const baseSeg = cleanDir.split('/').pop() || cleanDir;
+    const nextIgnores = saveScanIgnoreDirs(
+      scanIgnoreDirs.filter(
+        (d) =>
+          d.toLowerCase() !== cleanDir.toLowerCase() &&
+          d.toLowerCase() !== baseSeg.toLowerCase()
+      )
+    );
+    setScanIgnoreDirs(nextIgnores);
+
+    const fsaFiles = await scanSkippedSubfolderHandle(cleanDir);
+    if (fsaFiles && fsaFiles.length > 0) {
+      const seen = new Set(files.map((f) => normalizeVaultRelPath(f.relativePath).toLowerCase()));
+      const merged = [
+        ...files,
+        ...fsaFiles.filter((f) => !seen.has(normalizeVaultRelPath(f.relativePath).toLowerCase())),
+      ];
+      setSkippedDirs(getLastSkippedDirs());
+      handleLoaded(merged, chosenFolderLabel || undefined);
+      setScanStatusBanner(`Included & scanned ${cleanDir} (${fsaFiles.length} file(s)) ✓`);
+      return;
+    }
+
+    const currentRemote = loadActiveRemoteSource();
+    const remoteName =
+      currentRemote?.remote ||
+      (chosenFolderLabel.includes(':') ? chosenFolderLabel.split(':')[0] + ':' : '');
+    if (remoteName) {
+      try {
+        const { files: subFiles } = await listSingleRcloneFolder(remoteName, cleanDir);
+        const seen = new Set(files.map((f) => normalizeVaultRelPath(f.relativePath).toLowerCase()));
+        const merged = [
+          ...files,
+          ...subFiles.filter((f) => !seen.has(normalizeVaultRelPath(f.relativePath).toLowerCase())),
+        ];
+        setSkippedDirs((prev) =>
+          prev.filter((d) => normalizeVaultRelPath(d).toLowerCase() !== cleanDir.toLowerCase())
+        );
+        handleLoaded(merged, chosenFolderLabel || undefined);
+        setScanStatusBanner(`Included & scanned ${cleanDir} (${subFiles.length} file(s)) ✓`);
+        return;
+      } catch {
+        // Keep ignore-list update even if remote fetch fails
+      }
+    }
+
+    setSkippedDirs((prev) =>
+      prev.filter((d) => normalizeVaultRelPath(d).toLowerCase() !== cleanDir.toLowerCase())
+    );
+    setScanStatusBanner(`Removed ${cleanDir} from scan ignore list — re-scan to load its files ✓`);
   };
 
   return (
     <div className="min-h-screen bg-[#020617] text-slate-100 flex flex-col">
       {/* Top Bar */}
-      <header className="writr-no-print flex flex-wrap items-center justify-between gap-3 border-b border-[#8B5CF6]/30 bg-[#0F0D24] px-4 py-3">
-        <div className="flex items-center gap-3">
-          <span className="text-base font-bold text-[#C4B5FD]">anyMD</span>
-          <div ref={vaultDropdownRef} className="relative">
+      <header className="writr-no-print sticky top-0 z-30 flex w-full max-w-full flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[#8B5CF6]/30 bg-[#0F0D24] px-4 py-2.5">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <span className="shrink-0 text-base font-bold text-[#C4B5FD]">anyMD</span>
+          <div ref={vaultDropdownRef} className="relative shrink-0">
             <button
               type="button"
               aria-haspopup="menu"
               aria-expanded={isVaultDropdownOpen}
               onClick={() => setIsVaultDropdownOpen((o) => !o)}
-              className="rounded-full border border-[#8B5CF6]/40 bg-[#1E1B4B] px-2.5 py-0.5 font-mono text-xs text-emerald-300 hover:bg-[#8B5CF6]/20"
+              className="max-w-[220px] truncate rounded-full border border-[#8B5CF6]/40 bg-[#1E1B4B] px-2.5 py-0.5 font-mono text-xs text-emerald-300 hover:bg-[#8B5CF6]/20"
             >
               {chosenFolderLabel ? `${chosenFolderLabel} · ` : ''}
               {files.length} live file{files.length === 1 ? '' : 's'} ▾
@@ -656,7 +824,9 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                     setSourceTab('local');
                     setIsVaultDropdownOpen(false);
                     const res = await pickVaultFolder(folderInputRef.current);
-                    if (res.mode === 'fsa') handleLoaded(res.files);
+                    if (res.mode === 'fsa') {
+                      handleLoaded(res.files, res.rootName, { skippedDirs: res.skippedDirs });
+                    }
                   }}
                   className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#151221]"
                 >
@@ -687,11 +857,11 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
               </div>
             )}
           </div>
-          <nav aria-label="Workspace Modules" className="flex items-center gap-1.5">
+          <nav aria-label="Workspace Modules" className="flex min-w-0 flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => setActiveTab('vault')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold ${
                 activeTab === 'vault'
                   ? 'bg-[#8B5CF6] text-white'
                   : 'bg-[#1E1B4B]/60 text-[#C4B5FD] hover:bg-[#8B5CF6]/20'
@@ -702,11 +872,13 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
             </button>
             <button
               type="button"
+              data-testid="nav-writr-launcher"
+              aria-current={activeTab === 'writr' ? 'page' : undefined}
               onClick={() => setActiveTab('writr')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded-none border-2 border-black px-2.5 py-1 font-mono text-xs font-bold shadow-[2px_2px_0px_#000] transition-colors ${
                 activeTab === 'writr'
-                  ? 'bg-[#8B5CF6] text-white'
-                  : 'bg-[#1E1B4B]/60 text-[#C4B5FD] hover:bg-[#8B5CF6]/20'
+                  ? 'bg-[#FFFBEB] text-black'
+                  : 'bg-[#E6E6FA] text-black hover:bg-[#FFFBEB]'
               }`}
             >
               <FileText className="h-3.5 w-3.5" aria-hidden="true" />
@@ -821,7 +993,7 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
           </nav>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {showResumeOnboarding && (
             <button
               type="button"
@@ -1086,7 +1258,9 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                       type="button"
                       onClick={async () => {
                         const res = await pickVaultFolder(folderInputRef.current);
-                        if (res.mode === 'fsa') handleLoaded(res.files);
+                        if (res.mode === 'fsa') {
+                          handleLoaded(res.files, res.rootName, { skippedDirs: res.skippedDirs });
+                        }
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-[#8B5CF6]/50 bg-[#0d0b14] px-2.5 py-1 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
                     >
@@ -1121,6 +1295,68 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                     </button>
                   </div>
                 )}
+              </div>
+              {/* Compact Default Scan Ignore Strip (always visible before scanning large vaults) */}
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#8B5CF6]/20 pt-2 text-[10px] font-mono">
+                <span className="font-semibold text-slate-300">Scan Ignore:</span>
+                {scanIgnoreDirs.map((dir) => (
+                  <span
+                    key={dir}
+                    className="inline-flex items-center gap-1 rounded border border-[#8B5CF6]/35 bg-[#0d0b14] px-1.5 py-0.5 text-[#C4B5FD]"
+                  >
+                    <span>{dir}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${dir} from scan ignore list`}
+                      onClick={() => {
+                        const next = saveScanIgnoreDirs(
+                          scanIgnoreDirs.filter((d) => d.toLowerCase() !== dir.toLowerCase())
+                        );
+                        setScanIgnoreDirs(next);
+                      }}
+                      className="text-rose-300 hover:text-rose-100"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+                <input
+                  type="text"
+                  aria-label="Add folder to scan ignore list"
+                  placeholder="Ignore folder..."
+                  value={newIgnoreInput}
+                  onChange={(e) => setNewIgnoreInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && newIgnoreInput.trim()) {
+                      const next = saveScanIgnoreDirs([...scanIgnoreDirs, newIgnoreInput.trim()]);
+                      setScanIgnoreDirs(next);
+                      setNewIgnoreInput('');
+                    }
+                  }}
+                  className="w-28 rounded border border-[#8B5CF6]/30 bg-[#0d0b14] px-1.5 py-0.5 text-[10px] text-slate-100"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newIgnoreInput.trim()) return;
+                    const next = saveScanIgnoreDirs([...scanIgnoreDirs, newIgnoreInput.trim()]);
+                    setScanIgnoreDirs(next);
+                    setNewIgnoreInput('');
+                  }}
+                  className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-1.5 py-0.5 text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+                >
+                  + Ignore
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScanIgnoreDirs(resetScanIgnoreDirs());
+                    setScanStatusBanner('Scan ignore list reset to defaults (kittlib, .vaultr, sidecars, Archives) ✓');
+                  }}
+                  className="rounded border border-slate-700 bg-[#0d0b14] px-1.5 py-0.5 text-slate-300 hover:bg-slate-800"
+                >
+                  Reset Defaults
+                </button>
               </div>
               {(subfolderMode === 'separate_vaults' || selectedSubfolder !== 'all') && (
                 <div className="mt-2.5 border-t border-[#8B5CF6]/20 pt-2.5">
@@ -1660,188 +1896,435 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                   )}
                 </div>
               )}
-              {subfolders.length > 0 && (() => {
+              {(folderTree.length > 0 || tagVirtualFolders.length > 0 || subfolders.length > 0) && (() => {
                 const leafSubfolders = getLeafSubfolders(subfolders);
                 const linkedSet = new Set(linkedVaults);
                 const unaddedSubfolders = subfolders.filter((d) => {
                   const lbl = activeRemote?.remote ? `${normalizeRemoteName(activeRemote.remote)}${d}` : d;
                   return !linkedSet.has(lbl) && !linkedSet.has(d);
                 });
-                const isDrawerOpen = subfolderDrawerExpanded ?? subfolders.length <= 8;
+                const isDrawerOpen = subfolderDrawerExpanded ?? true;
                 const q = subfolderFilter.trim().toLowerCase();
-                const visibleSubfolders = q
-                  ? subfolders.filter((d) => d.toLowerCase().includes(q))
-                  : subfolders;
-                const grouped = subfoldersGrouped ? groupAndSortSubfolders(visibleSubfolders) : null;
+                const visibleTree = filterFolderTree(folderTree, q);
+                const visibleTags = q
+                  ? tagVirtualFolders.filter(
+                      (vf) =>
+                        vf.tag.toLowerCase().includes(q) ||
+                        vf.displayLabel.toLowerCase().includes(q)
+                    )
+                  : tagVirtualFolders;
+                const allFolderPaths = collectAllFolderPaths(folderTree);
+                const grouped = subfoldersGrouped
+                  ? groupAndSortSubfolders(
+                      q ? subfolders.filter((d) => d.toLowerCase().includes(q)) : subfolders
+                    )
+                  : null;
+
+                const toggleExpand = (folderPath: string) => {
+                  setExpandedFolders((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(folderPath)) next.delete(folderPath);
+                    else next.add(folderPath);
+                    return next;
+                  });
+                };
+
+                const renderFolderNode = (node: FolderTreeNode): React.ReactNode => {
+                  const hasChildren = node.children.length > 0;
+                  const isExpanded = q.length > 0 || expandedFolders.has(node.path);
+                  const isActiveFolder =
+                    navScope.kind === 'folder' && navScope.path === node.path;
+
+                  return (
+                    <li key={node.path} className="space-y-0.5">
+                      <div
+                        className={`flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${
+                          isActiveFolder
+                            ? 'border-emerald-400 bg-emerald-950/40 text-emerald-200'
+                            : node.isIgnored
+                              ? 'border-slate-700/60 bg-[#0b0913] text-slate-400'
+                              : 'border-[#8B5CF6]/25 bg-[#151221] text-[#C4B5FD] hover:border-[#8B5CF6]/60'
+                        }`}
+                        style={{ paddingLeft: `${6 + node.depth * 14}px` }}
+                      >
+                        {hasChildren ? (
+                          <button
+                            type="button"
+                            aria-label={isExpanded ? `Collapse ${node.name}` : `Expand ${node.name}`}
+                            onClick={() => toggleExpand(node.path)}
+                            className="w-4 shrink-0 text-center font-mono text-[10px] text-slate-300 hover:text-white"
+                          >
+                            {isExpanded ? '▾' : '▸'}
+                          </button>
+                        ) : (
+                          <span className="w-4 shrink-0 text-center text-[10px] text-slate-500">·</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (node.isIgnored) {
+                              void handleIncludeIgnoredDir(node.path);
+                              return;
+                            }
+                            void handleSelectSubfolder(node.path);
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-mono"
+                        >
+                          <span className="truncate">
+                            📁 {node.name}
+                          </span>
+                          {node.isIgnored ? (
+                            <span className="shrink-0 rounded bg-slate-800 px-1 text-[9px] text-slate-300">
+                              ignored
+                            </span>
+                          ) : (
+                            <span className="shrink-0 text-[10px] text-slate-400">
+                              ({node.totalFileCount})
+                            </span>
+                          )}
+                        </button>
+                        {node.isIgnored ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleIncludeIgnoredDir(node.path)}
+                            className="shrink-0 rounded border border-amber-400/50 bg-amber-950/40 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200 hover:bg-amber-900/50"
+                          >
+                            Include &amp; Scan
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            title={`Open ${node.path} directly in writr`}
+                            onClick={() => {
+                              setNavScope({ kind: 'folder', path: node.path });
+                              setSelectedSubfolder(node.path);
+                              setActiveTab('writr');
+                            }}
+                            className="shrink-0 rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-1.5 py-0.5 text-[9px] font-semibold text-[#FFFBEB] hover:bg-[#8B5CF6]/30"
+                          >
+                            ✎ Write
+                          </button>
+                        )}
+                      </div>
+                      {hasChildren && isExpanded && (
+                        <ul className="space-y-0.5" role="group">
+                          {node.children.map((child) => renderFolderNode(child))}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                };
 
                 return (
                   <div className="mt-2.5 border-t border-[#8B5CF6]/20 pt-2.5 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-semibold text-[#C4B5FD]">
-                        Discovered Subfolders ({subfolders.length} found · {unaddedSubfolders.length} unadded)
+                        Vault Explorer · Folder Tree ({subfolders.length}) · Vaultr Tags ({tagVirtualFolders.length})
                       </span>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => {
-                            let latest = linkedVaults;
-                            for (const dir of subfolders) {
-                              const label = activeRemote?.remote
-                                ? `${normalizeRemoteName(activeRemote.remote)}${dir}`
-                                : dir;
-                              latest = saveLinkedExistingVault(label).recent;
-                            }
-                            setLinkedVaults(latest);
-                            setScanStatusBanner(`Added all ${subfolders.length} subfolders as vaults ✓`);
+                            setNavScope({ kind: 'all' });
+                            setSelectedSubfolder('all');
                           }}
-                          className="rounded bg-[#8B5CF6] px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-[#7C3AED]"
+                          className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                            navScope.kind === 'all'
+                              ? 'border-emerald-400 bg-emerald-950/40 text-emerald-200'
+                              : 'border-[#8B5CF6]/40 bg-[#0d0b14] text-[#C4B5FD] hover:bg-[#8B5CF6]/20'
+                          }`}
                         >
-                          Add All as Vaults ({unaddedSubfolders.length})
+                          All Files ({files.length})
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            let latest = linkedVaults;
-                            for (const dir of leafSubfolders) {
-                              const label = activeRemote?.remote
-                                ? `${normalizeRemoteName(activeRemote.remote)}${dir}`
-                                : dir;
-                              latest = saveLinkedExistingVault(label).recent;
-                            }
-                            setLinkedVaults(latest);
-                            setScanStatusBanner(`Added ${leafSubfolders.length} leaf/content vaults ✓`);
-                          }}
-                          className="rounded border border-emerald-500/50 bg-emerald-950/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-950/50"
+                          onClick={() => setExpandedFolders(new Set(allFolderPaths))}
+                          className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-2 py-0.5 text-[10px] text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
                         >
-                          Add Leaf Vaults Only ({leafSubfolders.length})
+                          Expand All
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            setSubfoldersGrouped((g) => !g);
-                            setSubfolderDrawerExpanded(true);
-                            if (subfolders.includes('epub') && subfolders.includes('md')) {
-                              setAltFoldersMap(saveVaultAltFiletypeFolder(vaultKey, 'epub'));
-                            }
-                            setScanStatusBanner('Subfolders auto-sorted & grouped ✓');
-                          }}
-                          className="rounded border border-[#8B5CF6]/50 bg-[#0d0b14] px-2 py-0.5 text-[10px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+                          onClick={() => setExpandedFolders(new Set())}
+                          className="rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-2 py-0.5 text-[10px] text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
                         >
-                          Auto-Sort &amp; Group
+                          Collapse All
                         </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const remoteName = activeRemote?.remote || 'davjump:';
-                            const reports = await verifyFolderCanaries(remoteName, files);
-                            setFolderHealthReports(reports);
-                            const v = reports.filter((r) => r.status === 'verified').length;
-                            const fb = reports.filter((r) => r.status === 'rclone_fallback_ok').length;
-                            const un = reports.filter((r) => r.status === 'unresponsive').length;
-                            setScanStatusBanner(`Verified: ${v} · Fallback OK: ${fb} · Unresponsive: ${un}`);
-                          }}
-                          className="rounded border border-emerald-500/40 bg-[#0d0b14] px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-950/30"
-                        >
-                          Verify Health
-                        </button>
-                        {folderHealthReports.length > 0 && (
-                          <span className="rounded bg-[#0d0b14] px-2 py-0.5 font-mono text-[10px] text-slate-300">
-                            Verified: {folderHealthReports.filter((r) => r.status === 'verified').length} · Fallback OK:{' '}
-                            {folderHealthReports.filter((r) => r.status === 'rclone_fallback_ok').length} · Unresponsive:{' '}
-                            {folderHealthReports.filter((r) => r.status === 'unresponsive').length}
-                          </span>
-                        )}
                         <button
                           type="button"
                           onClick={() => setSubfolderDrawerExpanded(!isDrawerOpen)}
                           className="rounded border border-slate-700 bg-[#0d0b14] px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:bg-slate-800"
                         >
-                          {isDrawerOpen ? 'Hide Subfolder List' : 'Show Subfolder List'}
+                          {isDrawerOpen ? 'Hide Explorer' : 'Show Explorer'}
                         </button>
                       </div>
                     </div>
 
+                    {navScope.kind !== 'all' && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/25 px-2.5 py-1.5 text-[11px] font-mono">
+                        <span className="text-emerald-200">
+                          Active Scope:{' '}
+                          <strong>
+                            {navScope.kind === 'tag'
+                              ? `🏷️ #${navScope.tag}`
+                              : `📁 ${navScope.path}`}
+                          </strong>{' '}
+                          ({rawScopedFiles.length} match{rawScopedFiles.length === 1 ? '' : 'es'})
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('writr')}
+                            className="rounded-none border border-black bg-[#FFFBEB] px-2 py-0.5 text-[10px] font-bold text-black hover:bg-[#E6E6FA]"
+                          >
+                            ✨ Write in Scope (writr)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNavScope({ kind: 'all' });
+                              setSelectedSubfolder('all');
+                            }}
+                            className="rounded border border-slate-600 bg-[#0d0b14] px-2 py-0.5 text-[10px] text-slate-200 hover:bg-slate-800"
+                          >
+                            Clear Scope
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {isDrawerOpen && (
-                      <div className="space-y-1.5 rounded-lg border border-[#8B5CF6]/25 bg-[#0d0b14] p-2">
+                      <div className="space-y-2 rounded-lg border border-[#8B5CF6]/25 bg-[#0d0b14] p-2">
                         <input
                           type="text"
-                          placeholder="Filter subfolders..."
+                          aria-label="Filter folders and tags"
+                          placeholder="Filter folders & #tags..."
                           value={subfolderFilter}
                           onChange={(e) => setSubfolderFilter(e.target.value)}
                           className="w-full rounded border border-[#8B5CF6]/30 bg-[#151221] px-2 py-1 text-[11px] text-slate-100"
                         />
-                        <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
-                          {grouped ? (
-                            grouped.map((grp) => (
-                              <div key={grp.group} className="space-y-1">
-                                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                  {grp.group} ({grp.folders.length})
-                                </div>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {grp.folders.map((dir) => {
-                                    const isLinkedAlt = linkedAltFolder === dir;
-                                    return (
-                                      <div
-                                        key={dir}
-                                        className="inline-flex items-center gap-1 rounded-lg border border-[#8B5CF6]/30 bg-[#151221] px-2 py-0.5 text-[10px]"
-                                      >
-                                        <button
-                                          type="button"
-                                          onClick={() => void handleSelectSubfolder(dir)}
-                                          className={`font-mono ${
-                                            selectedSubfolder === dir ? 'font-bold text-emerald-300' : 'text-[#C4B5FD]'
-                                          }`}
-                                        >
-                                          📁 {dir}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setAltFoldersMap(saveVaultAltFiletypeFolder(vaultKey, isLinkedAlt ? null : dir))
-                                          }
-                                          className="rounded bg-[#0d0b14] px-1 py-0.5 text-[9px] text-slate-300"
-                                        >
-                                          {isLinkedAlt ? '✓ Alt' : 'Link'}
-                                        </button>
+                        <div className="grid grid-cols-1 gap-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+                          {/* Hierarchical Folder Tree */}
+                          <div className="space-y-1">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              Folder Tree
+                            </div>
+                            <div className="max-h-64 overflow-y-auto pr-1">
+                              {grouped ? (
+                                <div className="space-y-2">
+                                  {grouped.map((grp) => (
+                                    <div key={grp.group} className="space-y-0.5">
+                                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                        {grp.group} ({grp.folders.length})
                                       </div>
-                                    );
-                                  })}
+                                      {grp.folders.map((dir) => (
+                                        <div
+                                          key={dir}
+                                          className="flex items-center justify-between gap-1 rounded border border-[#8B5CF6]/25 bg-[#151221] px-2 py-0.5 text-[10px]"
+                                        >
+                                          <button
+                                            type="button"
+                                            onClick={() => void handleSelectSubfolder(dir)}
+                                            className={`truncate font-mono ${
+                                              navScope.kind === 'folder' && navScope.path === dir
+                                                ? 'font-bold text-emerald-300'
+                                                : 'text-[#C4B5FD]'
+                                            }`}
+                                          >
+                                            📁 {dir}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setNavScope({ kind: 'folder', path: dir });
+                                              setSelectedSubfolder(dir);
+                                              setActiveTab('writr');
+                                            }}
+                                            className="shrink-0 rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-1 py-0.5 text-[9px] text-[#FFFBEB]"
+                                          >
+                                            ✎ Write
+                                          </button>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ))}
                                 </div>
-                              </div>
-                            ))
-                          ) : (
-                            <div className="flex flex-wrap gap-1.5">
-                              {visibleSubfolders.map((dir) => {
-                                const isLinkedAlt = linkedAltFolder === dir;
-                                return (
-                                  <div
-                                    key={dir}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-[#8B5CF6]/30 bg-[#151221] px-2 py-0.5 text-[10px]"
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleSelectSubfolder(dir)}
-                                      className={`font-mono ${
-                                        selectedSubfolder === dir ? 'font-bold text-emerald-300' : 'text-[#C4B5FD]'
+                              ) : visibleTree.length === 0 ? (
+                                <div className="rounded border border-slate-800 bg-[#151221] p-2 text-[10px] text-slate-400">
+                                  No matching folders.
+                                </div>
+                              ) : (
+                                <ul className="space-y-0.5" role="tree" aria-label="Vault Folder Tree">
+                                  {visibleTree.map((node) => renderFolderNode(node))}
+                                </ul>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Vaultr Tag Virtual Folders */}
+                          <div className="space-y-1">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              Vaultr Tags (Virtual Folders)
+                            </div>
+                            <div className="max-h-64 overflow-y-auto space-y-1 pr-1">
+                              {visibleTags.length === 0 ? (
+                                <div className="rounded border border-slate-800 bg-[#151221] p-2 text-[10px] text-slate-400">
+                                  No tags or virtual_folders found yet. Add YAML <code>tags:</code> or inline <code>#tags</code>.
+                                </div>
+                              ) : (
+                                visibleTags.map((vf) => {
+                                  const isActiveTag =
+                                    navScope.kind === 'tag' && navScope.tag === vf.tag;
+                                  return (
+                                    <div
+                                      key={vf.tag}
+                                      className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] ${
+                                        isActiveTag
+                                          ? 'border-emerald-400 bg-emerald-950/40 text-emerald-200'
+                                          : 'border-[#8B5CF6]/25 bg-[#151221] text-[#C4B5FD] hover:border-[#8B5CF6]/60'
                                       }`}
                                     >
-                                      📁 {dir}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setAltFoldersMap(saveVaultAltFiletypeFolder(vaultKey, isLinkedAlt ? null : dir))
-                                      }
-                                      className="rounded bg-[#0d0b14] px-1 py-0.5 text-[9px] text-slate-300"
-                                    >
-                                      {isLinkedAlt ? '✓ Alt' : 'Link'}
-                                    </button>
-                                  </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setNavScope({ kind: 'tag', tag: vf.tag });
+                                          setSelectedSubfolder('all');
+                                        }}
+                                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-mono"
+                                      >
+                                        <span className="truncate">
+                                          {vf.sourceKind === 'virtual_folder' ? '🗂️' : '🏷️'} #{vf.displayLabel}
+                                        </span>
+                                        <span className="shrink-0 text-[10px] text-slate-400">
+                                          ({vf.count})
+                                        </span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        title={`Open #${vf.displayLabel} in writr`}
+                                        onClick={() => {
+                                          setNavScope({ kind: 'tag', tag: vf.tag });
+                                          setSelectedSubfolder('all');
+                                          setActiveTab('writr');
+                                        }}
+                                        className="shrink-0 rounded border border-[#8B5CF6]/40 bg-[#0d0b14] px-1.5 py-0.5 text-[9px] font-semibold text-[#FFFBEB] hover:bg-[#8B5CF6]/30"
+                                      >
+                                        ✎ Write
+                                      </button>
+                                    </div>
+                                  );
+                                })
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Collapsed Batch Vault & Alt-Folder Actions */}
+                        <details className="rounded border border-[#8B5CF6]/25 bg-[#151221] px-2 py-1.5 text-[10px]">
+                          <summary className="cursor-pointer font-semibold text-[#C4B5FD]">
+                            Batch Vault &amp; Alt-Folder Actions ({unaddedSubfolders.length} unadded)
+                          </summary>
+                          <div className="mt-2 space-y-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  let latest = linkedVaults;
+                                  for (const dir of subfolders) {
+                                    const label = activeRemote?.remote
+                                      ? `${normalizeRemoteName(activeRemote.remote)}${dir}`
+                                      : dir;
+                                    latest = saveLinkedExistingVault(label).recent;
+                                  }
+                                  setLinkedVaults(latest);
+                                  setScanStatusBanner(`Added all ${subfolders.length} subfolders as vaults ✓`);
+                                }}
+                                className="rounded bg-[#8B5CF6] px-2 py-0.5 font-semibold text-white hover:bg-[#7C3AED]"
+                              >
+                                Add All as Vaults ({unaddedSubfolders.length})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  let latest = linkedVaults;
+                                  for (const dir of leafSubfolders) {
+                                    const label = activeRemote?.remote
+                                      ? `${normalizeRemoteName(activeRemote.remote)}${dir}`
+                                      : dir;
+                                    latest = saveLinkedExistingVault(label).recent;
+                                  }
+                                  setLinkedVaults(latest);
+                                  setScanStatusBanner(`Added ${leafSubfolders.length} leaf/content vaults ✓`);
+                                }}
+                                className="rounded border border-emerald-500/50 bg-emerald-950/30 px-2 py-0.5 font-semibold text-emerald-200 hover:bg-emerald-950/50"
+                              >
+                                Add Leaf Vaults Only ({leafSubfolders.length})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSubfoldersGrouped((g) => !g);
+                                  if (subfolders.includes('epub') && subfolders.includes('md')) {
+                                    setAltFoldersMap(saveVaultAltFiletypeFolder(vaultKey, 'epub'));
+                                  }
+                                  setScanStatusBanner(
+                                    subfoldersGrouped
+                                      ? 'Switched back to hierarchical tree ✓'
+                                      : 'Subfolders grouped by leaf name ✓'
+                                  );
+                                }}
+                                className="rounded border border-[#8B5CF6]/50 bg-[#0d0b14] px-2 py-0.5 font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+                              >
+                                {subfoldersGrouped ? 'Show Tree View' : 'Group by Leaf Name'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const remoteName = activeRemote?.remote || 'davjump:';
+                                  const reports = await verifyFolderCanaries(remoteName, files);
+                                  setFolderHealthReports(reports);
+                                  const v = reports.filter((r) => r.status === 'verified').length;
+                                  const fb = reports.filter((r) => r.status === 'rclone_fallback_ok').length;
+                                  const un = reports.filter((r) => r.status === 'unresponsive').length;
+                                  setScanStatusBanner(`Verified: ${v} · Fallback OK: ${fb} · Unresponsive: ${un}`);
+                                }}
+                                className="rounded border border-emerald-500/40 bg-[#0d0b14] px-2 py-0.5 font-semibold text-emerald-300 hover:bg-emerald-950/30"
+                              >
+                                Verify Health
+                              </button>
+                              {folderHealthReports.length > 0 && (
+                                <span className="rounded bg-[#0d0b14] px-2 py-0.5 font-mono text-slate-300">
+                                  Verified: {folderHealthReports.filter((r) => r.status === 'verified').length} · Fallback OK:{' '}
+                                  {folderHealthReports.filter((r) => r.status === 'rclone_fallback_ok').length} · Unresponsive:{' '}
+                                  {folderHealthReports.filter((r) => r.status === 'unresponsive').length}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {subfolders.map((dir) => {
+                                const isLinkedAlt = linkedAltFolder === dir;
+                                return (
+                                  <button
+                                    key={`alt-${dir}`}
+                                    type="button"
+                                    onClick={() =>
+                                      setAltFoldersMap(
+                                        saveVaultAltFiletypeFolder(vaultKey, isLinkedAlt ? null : dir)
+                                      )
+                                    }
+                                    className={`rounded border px-1.5 py-0.5 font-mono ${
+                                      isLinkedAlt
+                                        ? 'border-emerald-400 bg-emerald-950/40 text-emerald-200'
+                                        : 'border-[#8B5CF6]/30 bg-[#0d0b14] text-slate-300'
+                                    }`}
+                                  >
+                                    {isLinkedAlt ? `✓ Alt: ${dir}` : `Link Alt: ${dir}`}
+                                  </button>
                                 );
                               })}
                             </div>
-                          )}
-                        </div>
+                          </div>
+                        </details>
                       </div>
                     )}
                   </div>
@@ -1859,9 +2342,19 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   <button
                     type="button"
+                    onClick={() => setActiveTab('writr')}
+                    className="inline-flex items-center gap-1.5 rounded-none border-2 border-black bg-[#FFFBEB] px-3.5 py-2 font-mono text-xs font-bold text-black shadow-[3px_3px_0px_#000] hover:bg-[#E6E6FA]"
+                  >
+                    <FileText className="h-4 w-4" aria-hidden="true" />
+                    <span>✨ Open writr / Jrnlr</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={async () => {
                       const res = await pickVaultFolder(folderInputRef.current);
-                      if (res.mode === 'fsa') handleLoaded(res.files);
+                      if (res.mode === 'fsa') {
+                        handleLoaded(res.files, res.rootName, { skippedDirs: res.skippedDirs });
+                      }
                     }}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-[#8B5CF6]/60 bg-[#1E1B4B] px-3.5 py-2 text-xs font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
                   >
@@ -1994,7 +2487,13 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                     <select
                       aria-label="Subfolder Chooser"
                       value={selectedSubfolder}
-                      onChange={(e) => setSelectedSubfolder(e.target.value)}
+                      onChange={(e) => {
+                        const nextDir = e.target.value;
+                        setSelectedSubfolder(nextDir);
+                        setNavScope(
+                          nextDir === 'all' ? { kind: 'all' } : { kind: 'folder', path: nextDir }
+                        );
+                      }}
                       className="rounded border border-[#8B5CF6]/40 bg-[#1E1B4B] px-2 py-1 font-mono text-xs text-slate-100"
                     >
                       <option value="all">All Subfolders</option>
@@ -2219,9 +2718,12 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                         : null;
                     return (
                       <div className="rounded-xl border border-[#8B5CF6]/30 bg-[#0F0D24] p-4 space-y-3">
-                        <div className="flex items-center justify-between border-b border-[#8B5CF6]/25 pb-2 font-mono text-xs text-[#C4B5FD]">
-                          <div className="flex items-center gap-2">
-                            <span>{selectedFile.relativePath}</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#8B5CF6]/25 pb-2 font-mono text-xs text-[#C4B5FD]">
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <span className="break-all">{selectedFile.relativePath}</span>
+                            <code className="break-all rounded border border-emerald-500/30 bg-[#0d0b14] px-1.5 py-0.5 text-[10px] text-emerald-300">
+                              {formatVaultrUri(chosenFolderLabel || 'local', selectedFile.relativePath)}
+                            </code>
                             <span className="rounded border border-[#8B5CF6]/40 bg-[#1E1B4B] px-1.5 py-0.5 text-[10px]">
                               schema: {String(parsed.metadata.schema || CORE_SCHEMA_ID)}
                             </span>
@@ -2472,8 +2974,14 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
         {activeTab === 'writr' && (
           <WritrWorkspace
             files={files}
-            onFilesChange={handleLoaded}
+            onFilesChange={handleWritrFilesChange}
             onOpenFlyingCarpet={isCarpetEnabled ? () => setActiveTab('carpet') : undefined}
+            activeScopeDir={navScope.kind === 'folder' ? navScope.path : null}
+            activeTagFilter={navScope.kind === 'tag' ? navScope.tag : null}
+            onClearScope={() => {
+              setNavScope({ kind: 'all' });
+              setSelectedSubfolder('all');
+            }}
           />
         )}
 
@@ -3160,7 +3668,7 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
                 onClick={async () => {
                   const res = await pickVaultFolder(folderInputRef.current);
                   if (res.mode === 'fsa') {
-                    handleLoaded(res.files);
+                    handleLoaded(res.files, res.rootName, { skippedDirs: res.skippedDirs });
                     setIsVaultLoadModalOpen(false);
                   }
                 }}

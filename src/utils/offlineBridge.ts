@@ -6,6 +6,11 @@ import {
   getFileExtension,
   type PickedVaultFile,
 } from './localFilePicker';
+import {
+  loadScanIgnoreDirs,
+  shouldIgnoreScanPath,
+  type ScanIgnoreOptions,
+} from './vaultNavigation';
 import { AnymdHookRegistry } from '../anymd-core/AnymdHooks';
 
 export const DEFAULT_VAULT_ID = 'anymd-local';
@@ -354,6 +359,7 @@ export interface ActiveRemoteSource {
   remote: string;
   subpath: string;
   dirs?: string[];
+  ignoredDirs?: string[];
 }
 
 export function loadActiveRemoteSource(): ActiveRemoteSource | null {
@@ -436,12 +442,19 @@ export async function listRcloneRemoteFiles(
   remote: string,
   subpath = '',
   rcBase = '/rclone-rc',
-  timeoutMs = 15000
+  timeoutMs = 15000,
+  ignoreOpts?: ScanIgnoreOptions
 ): Promise<PickedVaultFile[]> {
   const fsName = normalizeRemoteName(remote);
   if (!fsName) return [];
   const base = rcBase.replace(/\/+$/, '');
   const normalizedSubpath = normalizeRemoteSubpath(subpath);
+  const effectiveIgnoreOpts: ScanIgnoreOptions = {
+    ignoreDirs: ignoreOpts?.ignoreDirs ?? loadScanIgnoreDirs(),
+    explicitScope: ignoreOpts?.explicitScope ?? normalizedSubpath,
+    includeIgnored: ignoreOpts?.includeIgnored,
+    disableDefaultIgnores: ignoreOpts?.disableDefaultIgnores,
+  };
 
   type RcloneListItem = { Path?: string; Name?: string; IsDir?: boolean; Size?: number; ModTime?: string };
 
@@ -500,11 +513,17 @@ export async function listRcloneRemoteFiles(
   const topItems = await fetchList(normalizedSubpath);
   const out: PickedVaultFile[] = [];
   const dirs: string[] = [];
+  const ignoredDirs: string[] = [];
 
   for (const item of topItems) {
     if (item.IsDir) {
       const dirPath = item.Path || item.Name || '';
-      if (dirPath) dirs.push(dirPath);
+      if (!dirPath) continue;
+      if (shouldIgnoreScanPath(dirPath, { ...effectiveIgnoreOpts, isDirectory: true })) {
+        ignoredDirs.push(dirPath);
+      } else {
+        dirs.push(dirPath);
+      }
       continue;
     }
     const vf = await toVaultFile(item);
@@ -536,7 +555,7 @@ export async function listRcloneRemoteFiles(
     }
   }
 
-  saveActiveRemoteSource({ remote: fsName, subpath: normalizedSubpath, dirs });
+  saveActiveRemoteSource({ remote: fsName, subpath: normalizedSubpath, dirs, ignoredDirs });
   return out;
 }
 
@@ -617,7 +636,8 @@ export async function runMultiPassFrontierScan(
   rcBase = '/rclone-rc',
   timeoutMs = 15000,
   maxPasses = 16,
-  onProgress?: (p: MultiPassScanProgress) => void
+  onProgress?: (p: MultiPassScanProgress) => void,
+  ignoreOpts?: ScanIgnoreOptions
 ): Promise<{
   files: PickedVaultFile[];
   dirs: string[];
@@ -630,10 +650,17 @@ export async function runMultiPassFrontierScan(
   }
   const base = rcBase.replace(/\/+$/, '');
   const rootSub = normalizeRemoteSubpath(subpath);
+  const effectiveIgnoreOpts: ScanIgnoreOptions = {
+    ignoreDirs: ignoreOpts?.ignoreDirs ?? loadScanIgnoreDirs(),
+    explicitScope: ignoreOpts?.explicitScope ?? rootSub,
+    includeIgnored: ignoreOpts?.includeIgnored,
+    disableDefaultIgnores: ignoreOpts?.disableDefaultIgnores,
+  };
 
   const pendingFolderQueue: string[] = [rootSub];
   const visitedFolders = new Set<string>();
   const allDirs = new Set<string>();
+  const ignoredDirs = new Set<string>();
   const fileMap = new Map<string, PickedVaultFile>();
   let passesCompleted = 0;
 
@@ -661,6 +688,10 @@ export async function runMultiPassFrontierScan(
         }
       }
       for (const dirPath of dirs) {
+        if (shouldIgnoreScanPath(dirPath, { ...effectiveIgnoreOpts, isDirectory: true })) {
+          ignoredDirs.add(dirPath);
+          continue;
+        }
         if (!visitedFolders.has(dirPath) && allDirs.size < 5000) {
           allDirs.add(dirPath);
           pendingFolderQueue.push(dirPath);
@@ -691,7 +722,12 @@ export async function runMultiPassFrontierScan(
     'path,name,size,ext',
     ...files.map((f) => `"${f.relativePath}","${f.name}",${f.size ?? 0},"${f.ext || ''}"`),
   ];
-  saveActiveRemoteSource({ remote: fsName, subpath: rootSub, dirs });
+  saveActiveRemoteSource({
+    remote: fsName,
+    subpath: rootSub,
+    dirs,
+    ignoredDirs: Array.from(ignoredDirs),
+  });
 
   return {
     files,
