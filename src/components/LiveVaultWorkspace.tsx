@@ -567,7 +567,7 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
   return (
     <div className="min-h-screen bg-[#020617] text-slate-100 flex flex-col">
       {/* Top Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#8B5CF6]/30 bg-[#0F0D24] px-4 py-3">
+      <header className="writr-no-print flex flex-wrap items-center justify-between gap-3 border-b border-[#8B5CF6]/30 bg-[#0F0D24] px-4 py-3">
         <div className="flex items-center gap-3">
           <span className="text-base font-bold text-[#C4B5FD]">anyMD</span>
           <div ref={vaultDropdownRef} className="relative">

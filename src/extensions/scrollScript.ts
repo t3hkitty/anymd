@@ -804,6 +804,12 @@ export function bakeScrollScriptDocument(
       if (seg.protected) return seg.value;
       let chunk = seg.value;
 
+      // Strip internal nested doc-tab markers so exported prose stays clean
+      chunk = chunk.replace(
+        /^<!--\s*anymd:tab\s+id="[^"]+"\s+title="[^"]*"(?:\s+parent="[^"]*")?\s*-->\r?\n?/gm,
+        ''
+      );
+
       // Strip draft-only `{[...]}` inline scroll notes (and Flying Carpet TODO hooks)
       chunk = chunk.replace(/\{\[[\s\S]*?\]\}/g, () => {
         strippedNoteCount += 1;
