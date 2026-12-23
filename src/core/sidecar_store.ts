@@ -6,6 +6,7 @@
 
 import { parseMarkdownNote, serializeMarkdownNote, type VaultNote } from './md-vault-engine/vaultEngine';
 import { AtomicWalStore, MemoryStorageAdapter, type StorageAdapter } from './atomicJournal';
+import { AnymdHookRegistry } from '../anymd-core/AnymdHooks';
 
 export type SidecarMode = 'side-by-side' | 'anymd-subfolder';
 
@@ -44,7 +45,7 @@ export class SidecarStore {
   }
 
   /**
-   * Atomic write of sidecar note via WAL transaction (stage -> verify -> commit).
+   * Atomic write of sidecar note via WAL transaction (snapshot .bak -> stage -> verify -> commit).
    */
   public async atomicWriteSidecar(
     targetFilePath: string,
@@ -53,9 +54,18 @@ export class SidecarStore {
   ): Promise<boolean> {
     const sidecarPath = this.getSidecarPath(targetFilePath);
     const content = serializeMarkdownNote(note);
+    const existing = this.wal.read(sidecarPath);
     this.wal.beginTransaction();
+    if (existing !== null) {
+      this.wal.stagePut(`${sidecarPath}.bak`, existing);
+    }
     this.wal.stagePut(sidecarPath, content, expectedChecksum);
     this.wal.commitTransaction();
+    AnymdHookRegistry.trigger('onSidecarWrite', {
+      path: sidecarPath,
+      bakPath: existing !== null ? `${sidecarPath}.bak` : null,
+      targetFilePath,
+    });
     return true;
   }
 

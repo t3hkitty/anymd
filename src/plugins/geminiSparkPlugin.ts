@@ -89,8 +89,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
     if (name === "write_sidecar") {
       const target = path.join(VAULT_PATH, path.basename(String(args?.filename)));
-      fs.writeFileSync(target, String(args?.content), "utf-8");
-      return { content: [{ type: "text", text: "Successfully wrote sidecar file!" }] };
+      const tmpSuffix = \`\${process.pid}.\${Date.now()}.tmp\`;
+      if (fs.existsSync(target)) {
+        const bakTmp = \`\${target}.bak.\${tmpSuffix}\`;
+        fs.writeFileSync(bakTmp, fs.readFileSync(target));
+        fs.renameSync(bakTmp, \`\${target}.bak\`);
+      }
+      const writeTmp = \`\${target}.\${tmpSuffix}\`;
+      fs.writeFileSync(writeTmp, String(args?.content), "utf-8");
+      fs.renameSync(writeTmp, target);
+      return { content: [{ type: "text", text: "Successfully wrote sidecar file atomically (.bak + .tmp rename)!" }] };
     }
 
     throw new Error("Unknown tool called.");

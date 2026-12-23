@@ -1,4 +1,5 @@
 import { loadStickyPrefs, saveStickyPrefs, saveLinkedExistingVault } from './stickyPrefs';
+import { AnymdHookRegistry } from '../anymd-core/AnymdHooks';
 
 export interface PickedVaultFile {
   name: string;
@@ -218,6 +219,11 @@ export async function readFilesFromInputList(
       onProgress?.(idx + 1, total, errorCount);
     }
   }
+  AnymdHookRegistry.trigger('onFileDiscovered', {
+    count: out.length,
+    source: 'input-list',
+    files: out.map((f) => f.relativePath),
+  });
   return out;
 }
 
@@ -255,10 +261,24 @@ async function readDirectoryHandleRecursive(
 
 let lastDirectoryHandle: any = null;
 
+export function getLastDirectoryHandle(): any {
+  return lastDirectoryHandle;
+}
+
+export function setLastDirectoryHandleForTests(handle: any): void {
+  lastDirectoryHandle = handle;
+}
+
 export async function rescanLastDirectoryHandle(): Promise<PickedVaultFile[] | null> {
   if (!lastDirectoryHandle) return null;
   try {
-    return await readDirectoryHandleRecursive(lastDirectoryHandle);
+    const files = await readDirectoryHandleRecursive(lastDirectoryHandle);
+    AnymdHookRegistry.trigger('onFileDiscovered', {
+      count: files.length,
+      source: 'fsa-rescan',
+      files: files.map((f) => f.relativePath),
+    });
+    return files;
   } catch {
     return null;
   }
@@ -284,6 +304,11 @@ export async function pickVaultFolder(
       const dirHandle = await picker({ mode: 'readwrite' });
       lastDirectoryHandle = dirHandle;
       const files = await readDirectoryHandleRecursive(dirHandle);
+      AnymdHookRegistry.trigger('onFileDiscovered', {
+        count: files.length,
+        source: 'fsa',
+        files: files.map((f) => f.relativePath),
+      });
       return { mode: 'fsa', files };
     } catch (err: unknown) {
       const errName = err instanceof Error ? err.name : '';

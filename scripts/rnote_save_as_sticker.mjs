@@ -26,10 +26,11 @@ import {
   normalizeAssetStem,
   normalizeRnoteSvgForExcalidraw,
 } from '../src/plugins/pretentiousBujoBundle.js';
+import { copyFileAtomicWithBak, writeFileAtomicWithBak } from './atomic_fs.mjs';
 
 function usage(exitCode = 1) {
   process.stderr.write(
-    'Usage: node scripts/rnote_save_as_sticker.mjs <input.rnote|input.svg> [--stem <stem>] [--title "<title>"] [--master <file.rnote>] [--journal-dir <dir>] [--thumb-format webp|png]\n'
+    'Usage: node scripts/rnote_save_as_sticker.mjs <input.rnote|input.svg> [--stem <stem>] [--title "<title>"] [--master <file.rnote>] [--journal-dir <dir>] [--thumb-format webp|png] [--export-mode doc|pages|selection] [--format svg|pdf|png|jpg] [--companion-beside]\n'
   );
   process.exit(exitCode);
 }
@@ -42,6 +43,9 @@ function parseArgs(argv) {
     master: '',
     journalDir: 'journal',
     thumbFormat: 'png',
+    exportMode: 'doc',
+    exportFormat: 'svg',
+    companionBeside: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -57,6 +61,14 @@ function parseArgs(argv) {
     } else if (arg === '--thumb-format' && argv[i + 1]) {
       const fmt = argv[++i].toLowerCase();
       if (fmt === 'webp' || fmt === 'png') opts.thumbFormat = fmt;
+    } else if (arg === '--export-mode' && argv[i + 1]) {
+      const mode = argv[++i].toLowerCase();
+      if (mode === 'doc' || mode === 'pages' || mode === 'selection') opts.exportMode = mode;
+    } else if (arg === '--format' && argv[i + 1]) {
+      const fmt = argv[++i].toLowerCase();
+      if (fmt === 'svg' || fmt === 'pdf' || fmt === 'png' || fmt === 'jpg') opts.exportFormat = fmt;
+    } else if (arg === '--companion-beside') {
+      opts.companionBeside = true;
     } else if (!arg.startsWith('--') && !opts.input) {
       opts.input = arg;
     }
@@ -159,7 +171,7 @@ function writeFallbackPngThumbnail(svgText, outPath, size = 128) {
     pngChunk('IDAT', idat),
     pngChunk('IEND', Buffer.alloc(0)),
   ]);
-  fs.writeFileSync(outPath, png);
+  writeFileAtomicWithBak(outPath, png);
 }
 
 function generateThumbnail(svgPath, svgText, thumbBasePath, requestedFormat) {
@@ -232,25 +244,47 @@ function main() {
   const sidecarDst = path.join(journalRoot, 'stickers', `${stem}.md`);
 
   let rawSvg = '';
+  let companionPath = null;
   if (inputExt === '.rnote') {
-    fs.copyFileSync(inputPath, masterDst);
+    copyFileAtomicWithBak(inputPath, masterDst);
     if (!hasBinary('rnote-cli')) {
       throw new Error(
         'rnote-cli is not installed. Export the drawing to SVG in Rnote and re-run this script with the .svg and --master <file.rnote>.'
       );
     }
     const tmpSvg = path.join(os.tmpdir(), `anymd-rnote-${stem}-${Date.now()}.svg`);
+    const desiredFmt = opts.exportFormat || 'svg';
+    const exportArgs =
+      opts.exportMode === 'selection'
+        ? ['export', 'selection', '-o', tmpSvg, 'all', masterDst]
+        : opts.exportMode === 'pages'
+          ? ['export', 'doc-pages', '--output-file-stem', path.join(journalRoot, 'stickers/thumbs', stem), '--export-format', desiredFmt === 'jpg' ? 'jpg' : 'png', masterDst]
+          : ['export', 'doc', '-o', tmpSvg, masterDst];
     try {
       try {
-        execFileSync('rnote-cli', ['export', 'selection', '-o', tmpSvg, 'all', masterDst], {
-          stdio: 'inherit',
-        });
+        execFileSync('rnote-cli', exportArgs, { stdio: 'inherit' });
       } catch {
         execFileSync('rnote-cli', ['export', 'doc', '-o', tmpSvg, masterDst], {
           stdio: 'inherit',
         });
       }
-      rawSvg = fs.readFileSync(tmpSvg, 'utf8');
+      if (fs.existsSync(tmpSvg)) {
+        rawSvg = fs.readFileSync(tmpSvg, 'utf8');
+      }
+      // Companion .svg or .pdf saved beside source .rnote for format longevity
+      const companionExt = desiredFmt === 'pdf' ? '.pdf' : '.svg';
+      companionPath = path.join(path.dirname(inputPath), `${path.basename(inputPath, '.rnote')}${companionExt}`);
+      if (companionExt === '.svg' && rawSvg) {
+        writeFileAtomicWithBak(companionPath, rawSvg, 'utf8');
+      } else if (companionExt === '.pdf') {
+        const tmpPdf = path.join(os.tmpdir(), `anymd-rnote-${stem}-${Date.now()}.pdf`);
+        try {
+          execFileSync('rnote-cli', ['export', 'doc', '-o', tmpPdf, masterDst], { stdio: 'inherit' });
+          copyFileAtomicWithBak(tmpPdf, companionPath);
+        } finally {
+          fs.rmSync(tmpPdf, { force: true });
+        }
+      }
     } finally {
       fs.rmSync(tmpSvg, { force: true });
     }
@@ -261,17 +295,24 @@ function main() {
       if (!fs.existsSync(masterSrc)) {
         throw new Error(`Master .rnote file not found: ${masterSrc}`);
       }
-      fs.copyFileSync(masterSrc, masterDst);
+      copyFileAtomicWithBak(masterSrc, masterDst);
+      if (opts.companionBeside) {
+        companionPath = path.join(path.dirname(masterSrc), `${path.basename(masterSrc, '.rnote')}.svg`);
+        writeFileAtomicWithBak(companionPath, rawSvg, 'utf8');
+      }
+    } else if (opts.companionBeside) {
+      companionPath = path.join(path.dirname(inputPath), `${stem}.svg`);
+      writeFileAtomicWithBak(companionPath, rawSvg, 'utf8');
     }
   } else {
     throw new Error(`Unsupported input extension "${inputExt}" (expected .rnote or .svg).`);
   }
 
   const normalized = normalizeRnoteSvgForExcalidraw(rawSvg);
-  fs.writeFileSync(vectorDst, `${normalized.svg}\n`, 'utf8');
+  writeFileAtomicWithBak(vectorDst, `${normalized.svg}\n`, 'utf8');
 
   const excalidrawLib = buildExcalidrawLibraryFromSvg(normalized.svg, { stem, name: title });
-  fs.writeFileSync(libDst, `${JSON.stringify(excalidrawLib, null, 2)}\n`, 'utf8');
+  writeFileAtomicWithBak(libDst, `${JSON.stringify(excalidrawLib, null, 2)}\n`, 'utf8');
 
   const { thumbPath, thumbExt } = generateThumbnail(
     vectorDst,
@@ -290,17 +331,20 @@ function main() {
     webPreview: relPaths.webPreview,
     thumbExt,
   });
-  fs.writeFileSync(sidecarDst, sidecarMd, 'utf8');
+  writeFileAtomicWithBak(sidecarDst, sidecarMd, 'utf8');
 
   process.stdout.write(
     [
       `[save-as-sticker] stem=${stem}`,
-      `  vector:   ${vectorDst} (${normalized.elementCount} shapes, ${normalized.viewBox})`,
-      `  library:  ${libDst}`,
-      `  thumb:    ${thumbPath}`,
-      `  sidecar:  ${sidecarDst}`,
+      `  vector:    ${vectorDst} (${normalized.elementCount} shapes, ${normalized.viewBox})`,
+      `  library:   ${libDst}`,
+      `  thumb:     ${thumbPath}`,
+      `  sidecar:   ${sidecarDst}`,
+      companionPath ? `  companion: ${companionPath}` : null,
       '',
-    ].join('\n')
+    ]
+      .filter((line) => line !== null)
+      .join('\n')
   );
 }
 

@@ -1,0 +1,77 @@
+version: 1
+title: "Flying Carpet Worldbuilding Q&A"
+depth_dials:
+  quick_vibe: 3
+  deep_dive: 12
+  endless_carpet: -1
+questions:
+  - id: geo_anchor
+    category: geography
+    prompt: "Where does this scene or region physically sit, and what landmark can a traveler see from three miles away?"
+    token_hint: "landmark"
+    follow_ups: [geo_weather, daily_food]
+  - id: geo_weather
+    category: geography
+    prompt: "How does the local weather force people to dress, build roofs, or schedule their day?"
+    token_hint: "climate_rule"
+    follow_ups: [daily_trade, history_scar]
+  - id: daily_food
+    category: daily_life
+    prompt: "What cheap street meal or warm drink does everybody complain about yet eat every week?"
+    token_hint: "staple_dish"
+    follow_ups: [faction_tax, char_habit]
+  - id: daily_trade
+    category: daily_life
+    prompt: "What everyday craft, tool, or material keeps this settlement running?"
+    token_hint: "key_craft"
+    follow_ups: [faction_guild, conflict_shortage]
+  - id: faction_tax
+    category: factions
+    prompt: "Who quietly collects a toll, favor, or tax here, and what happens if you dodge it once?"
+    token_hint: "local_authority"
+    follow_ups: [faction_guild, conflict_rumor]
+  - id: faction_guild
+    category: factions
+    prompt: "Which two guilds, families, or committees politely despise each other at market meetings?"
+    token_hint: "rival_pair"
+    follow_ups: [conflict_rumor, history_oath]
+  - id: magic_cost
+    category: magic_tech
+    prompt: "If someone bends the rules of nature or tech here, what tangible price hits them right after?"
+    token_hint: "magic_cost"
+    follow_ups: [magic_taboo, char_secret]
+  - id: magic_taboo
+    category: magic_tech
+    prompt: "What everyday device or spell is technically legal in the capital but considered bad manners on this street?"
+    token_hint: "street_taboo"
+    follow_ups: [history_scar]
+  - id: history_scar
+    category: history
+    prompt: "What half-repaired ruin, statue, or renamed bridge reminds everyone of the last bad decade?"
+    token_hint: "old_scar"
+    follow_ups: [history_oath, conflict_shortage]
+  - id: history_oath
+    category: history
+    prompt: "What old treaty or promise do elders still quote even though nobody remembers the original wording?"
+    token_hint: "old_oath"
+    follow_ups: [conflict_rumor]
+  - id: char_habit
+    category: characters
+    prompt: "When your protagonist enters a crowded room, what small habit gives away their background in two seconds?"
+    token_hint: "tell_habit"
+    follow_ups: [char_secret, conflict_shortage]
+  - id: char_secret
+    category: characters
+    prompt: "What harmless-looking object is a key character hiding from someone they trust?"
+    token_hint: "hidden_item"
+    follow_ups: [conflict_rumor]
+  - id: conflict_shortage
+    category: conflict
+    prompt: "What essential resource is running just thin enough to make ordinary neighbors snappy?"
+    token_hint: "shortage"
+    follow_ups: [conflict_rumor]
+  - id: conflict_rumor
+    category: conflict
+    prompt: "What rumor is circulating at the bakery this week that only turns out to be half true?"
+    token_hint: "street_rumor"
+    follow_ups: [geo_anchor]

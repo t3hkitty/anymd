@@ -1,27 +1,43 @@
 /**
  * AnyMD Extension Hook Registry (`extension_hook_registry.ts`)
- * Implements pluggable extension lifecycle hooks (onFileDiscovered, onSidecarWrite, onShardCompact, onQueryTranslate, onCloudSync).
+ * Unified facade delegating pluggable lifecycle hooks (onFileDiscovered, onSidecarWrite,
+ * onShardCompact, onQueryTranslate, onCloudSync) to `AnymdHookRegistry`.
  */
 
-export type HookEvent = 'onFileDiscovered' | 'onSidecarWrite' | 'onShardCompact' | 'onQueryTranslate' | 'onCloudSync';
+import {
+  AnymdHookRegistry,
+  type AnymdHookRegistryClass,
+  type HookCallback,
+  type HookPayload,
+} from '../anymd-core/AnymdHooks';
+
+export type HookEvent =
+  | 'onFileDiscovered'
+  | 'onSidecarWrite'
+  | 'onShardCompact'
+  | 'onQueryTranslate'
+  | 'onCloudSync';
 
 export class ExtensionHookRegistry {
-  private listeners: Map<HookEvent, Function[]> = new Map();
+  private readonly registry: AnymdHookRegistryClass;
 
-  public registerHook(event: HookEvent, callback: Function) {
-    if (!this.listeners.has(event)) {
-      this.listeners.set(event, []);
-    }
-    this.listeners.get(event)!.push(callback);
-    console.log(`[ExtensionHookRegistry] Registered listener for hook: ${event}`);
+  constructor(registry: AnymdHookRegistryClass = AnymdHookRegistry) {
+    this.registry = registry;
   }
 
-  public async triggerHook(event: HookEvent, payload: any): Promise<any> {
-    const callbacks = this.listeners.get(event) || [];
-    let currentPayload = payload;
-    for (const cb of callbacks) {
-      currentPayload = await cb(currentPayload) ?? currentPayload;
-    }
-    return currentPayload;
+  public registerHook(event: HookEvent, callback: HookCallback): void {
+    this.registry.register(event, callback);
+  }
+
+  public unregisterHook(event: HookEvent, callback: HookCallback): void {
+    this.registry.unregister(event, callback);
+  }
+
+  public async triggerHook(event: HookEvent, payload: HookPayload): Promise<HookPayload> {
+    return this.registry.triggerAsync(event, payload ?? {});
+  }
+
+  public listRegisteredHooks(): Record<string, number> {
+    return this.registry.listRegisteredHooks();
   }
 }

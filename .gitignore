@@ -34,3 +34,6 @@ deploy_*.sh
 desktop-host/.webview2-cache/
 desktop-host/bin/
 desktop-host/obj/
+
+__pycache__/
+*.pyc

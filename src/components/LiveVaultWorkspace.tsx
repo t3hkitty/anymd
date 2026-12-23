@@ -109,11 +109,19 @@ import {
   DEFAULT_ONBOARDING_PREFS,
   type OnboardingPrefs,
 } from './OnboardingModal';
-import { PretentiousBujoWorkspace } from './PretentiousBujoWorkspace';
+import { WritrWorkspace } from '../extensions/writrWorkspace';
 import {
   resolveFileExplorerThumbnail,
   resolveJournalStickerThumbnails,
 } from '../plugins/pretentiousBujoBundle.js';
+
+const LazyPretentiousBujoWorkspace = React.lazy(() =>
+  import('./PretentiousBujoWorkspace').then((m) => ({ default: m.PretentiousBujoWorkspace }))
+);
+const LazyExcalidrawLayoutBoard = React.lazy(() => import('../extensions/excalidrawBoard'));
+const LazyRnoteBridgePanel = React.lazy(() => import('../extensions/rnoteBridge'));
+const LazyRunnerQueuePanel = React.lazy(() => import('../extensions/runnerQueue'));
+const LazyFlyingCarpetQaPanel = React.lazy(() => import('../extensions/flyingCarpetQa'));
 
 const CHOSEN_FOLDER_LABEL_KEY = 'anymd_chosen_folder_label_v1';
 
@@ -124,7 +132,17 @@ interface LiveVaultWorkspaceProps {
   onFilesLoaded: (files: PickedVaultFile[]) => void;
 }
 
-type WorkspaceTab = 'vault' | 'bujo' | 'vaultr' | 'anyzip' | 'kittlibr';
+type WorkspaceTab =
+  | 'vault'
+  | 'writr'
+  | 'bujo'
+  | 'excalidraw'
+  | 'rnote'
+  | 'runner'
+  | 'carpet'
+  | 'vaultr'
+  | 'anyzip'
+  | 'kittlibr';
 
 export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
   files,
@@ -246,6 +264,10 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
   const isVaultrEnabled = Boolean(moduleStates.vaultr?.enabled);
   const isAnyZipEnabled = Boolean(moduleStates.anyzip?.enabled);
   const isKittlibrEnabled = Boolean(moduleStates.kittlibr?.enabled);
+  const isExcalidrawEnabled = Boolean(moduleStates['excalidraw-board']?.enabled);
+  const isRnoteEnabled = Boolean(moduleStates['rnote-bridge']?.enabled);
+  const isRunnerEnabled = Boolean(moduleStates['runner-queue']?.enabled);
+  const isCarpetEnabled = Boolean(moduleStates['flying-carpet-qa']?.enabled);
   const onboardingPrefs = loadStickyPrefs<OnboardingPrefs>(
     ONBOARDING_PREFS_KEY,
     DEFAULT_ONBOARDING_PREFS
@@ -680,6 +702,18 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('writr')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                activeTab === 'writr'
+                  ? 'bg-[#8B5CF6] text-white'
+                  : 'bg-[#1E1B4B]/60 text-[#C4B5FD] hover:bg-[#8B5CF6]/20'
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>writr / Jrnlr</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('bujo')}
               className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold ${
                 activeTab === 'bujo'
@@ -690,6 +724,58 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Journal / Bujo</span>
             </button>
+            {isExcalidrawEnabled && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('excalidraw')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                  activeTab === 'excalidraw'
+                    ? 'bg-[#8B5CF6] text-white'
+                    : 'bg-[#1E1B4B]/60 text-[#C4B5FD] hover:bg-[#8B5CF6]/20'
+                }`}
+              >
+                <span>Layout Board</span>
+              </button>
+            )}
+            {isRnoteEnabled && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('rnote')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                  activeTab === 'rnote'
+                    ? 'bg-[#8B5CF6] text-white'
+                    : 'bg-[#1E1B4B]/60 text-[#C4B5FD] hover:bg-[#8B5CF6]/20'
+                }`}
+              >
+                <span>Rnote Bridge</span>
+              </button>
+            )}
+            {isRunnerEnabled && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('runner')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                  activeTab === 'runner'
+                    ? 'bg-[#8B5CF6] text-white'
+                    : 'bg-[#1E1B4B]/60 text-[#C4B5FD] hover:bg-[#8B5CF6]/20'
+                }`}
+              >
+                <span>Runner Queue</span>
+              </button>
+            )}
+            {isCarpetEnabled && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('carpet')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                  activeTab === 'carpet'
+                    ? 'bg-[#8B5CF6] text-white'
+                    : 'bg-[#1E1B4B]/60 text-[#C4B5FD] hover:bg-[#8B5CF6]/20'
+                }`}
+              >
+                <span>Flying Carpet</span>
+              </button>
+            )}
             {isVaultrEnabled && (
               <button
                 type="button"
@@ -2383,17 +2469,81 @@ export const LiveVaultWorkspace: React.FC<LiveVaultWorkspaceProps> = ({
           </>
         )}
 
-        {activeTab === 'bujo' && (
-          <PretentiousBujoWorkspace
+        {activeTab === 'writr' && (
+          <WritrWorkspace
             files={files}
             onFilesChange={handleLoaded}
-            activeRemoteName={activeRemote?.remote}
-            initialPagePath={
-              selectedFile?.relativePath?.toLowerCase().endsWith('.bujo.md')
-                ? selectedFile.relativePath
-                : null
-            }
+            onOpenFlyingCarpet={isCarpetEnabled ? () => setActiveTab('carpet') : undefined}
           />
+        )}
+
+        {activeTab === 'bujo' && (
+          <React.Suspense
+            fallback={
+              <div className="border-2 border-black bg-[#1E1E2E] p-3 font-mono text-xs text-[#FFFBEB]">
+                Loading Bujo Studio...
+              </div>
+            }
+          >
+            <LazyPretentiousBujoWorkspace
+              files={files}
+              onFilesChange={handleLoaded}
+              activeRemoteName={activeRemote?.remote}
+              initialPagePath={
+                selectedFile?.relativePath?.toLowerCase().endsWith('.bujo.md')
+                  ? selectedFile.relativePath
+                  : null
+              }
+            />
+          </React.Suspense>
+        )}
+
+        {activeTab === 'excalidraw' && isExcalidrawEnabled && (
+          <React.Suspense
+            fallback={
+              <div className="border-2 border-black bg-[#1E1E2E] p-3 font-mono text-xs text-[#FFFBEB]">
+                Loading Excalidraw Layout Board...
+              </div>
+            }
+          >
+            <LazyExcalidrawLayoutBoard files={files} onFilesChange={handleLoaded} />
+          </React.Suspense>
+        )}
+
+        {activeTab === 'rnote' && isRnoteEnabled && (
+          <React.Suspense
+            fallback={
+              <div className="border-2 border-black bg-[#1E1E2E] p-3 font-mono text-xs text-[#FFFBEB]">
+                Loading Rnote Bridge...
+              </div>
+            }
+          >
+            <LazyRnoteBridgePanel files={files} onFilesChange={handleLoaded} />
+          </React.Suspense>
+        )}
+
+        {activeTab === 'runner' && isRunnerEnabled && (
+          <React.Suspense
+            fallback={
+              <div className="border-2 border-black bg-[#1E1E2E] p-3 font-mono text-xs text-[#FFFBEB]">
+                Loading Runner Queue...
+              </div>
+            }
+          >
+            <LazyRunnerQueuePanel />
+          </React.Suspense>
+        )}
+
+        {activeTab === 'carpet' && isCarpetEnabled && (
+          <React.Suspense
+            fallback={
+              <div className="border-2 border-black bg-[#1E1E2E] p-3 font-mono text-xs text-[#FFFBEB]">
+                Loading Flying Carpet Q&amp;A...
+              </div>
+            }
+          >
+            <LazyFlyingCarpetQaPanel files={files} onFilesChange={handleLoaded} />
+          </React.Suspense>
         )}
 
         {activeTab === 'vaultr' && isVaultrEnabled && (

@@ -11,7 +11,9 @@ export type HookEventName =
   | RegisteredHookName
   | 'onCrmGiftUrlGenerated'
   | 'onNoteCreated'
-  | 'onSidecarExport';
+  | 'onSidecarExport'
+  | 'onPreBake'
+  | 'onDocumentSaved';
 
 export interface HookPayload {
   originalUrl?: string;
@@ -20,10 +22,17 @@ export interface HookPayload {
   [key: string]: unknown;
 }
 
+export interface HookErrorRecord {
+  event: HookEventName;
+  message: string;
+  timestamp: string;
+}
+
 export type HookCallback = (payload: HookPayload) => unknown;
 
 export class AnymdHookRegistryClass {
   private hooks: Map<HookEventName, HookCallback[]> = new Map();
+  public lastErrors: HookErrorRecord[] = [];
 
   register(event: HookEventName, callback: HookCallback): void {
     if (!this.hooks.has(event)) {
@@ -45,12 +54,56 @@ export class AnymdHookRegistryClass {
     const callbacks = this.hooks.get(event) || [];
     let current = { ...payload };
     for (const cb of callbacks) {
-      const res = cb(current);
-      if (res && typeof res === 'object') {
-        current = { ...current, ...(res as Record<string, unknown>) };
+      try {
+        const res = cb(current);
+        if (res && typeof res === 'object' && !(res instanceof Promise)) {
+          current = { ...current, ...(res as Record<string, unknown>) };
+        }
+      } catch (err) {
+        this.recordError(event, err);
       }
     }
     return current;
+  }
+
+  async triggerAsync(event: HookEventName, payload: HookPayload): Promise<HookPayload> {
+    const callbacks = this.hooks.get(event) || [];
+    let current = { ...payload };
+    for (const cb of callbacks) {
+      try {
+        const res = await cb(current);
+        if (res && typeof res === 'object') {
+          current = { ...current, ...(res as Record<string, unknown>) };
+        }
+      } catch (err) {
+        this.recordError(event, err);
+      }
+    }
+    return current;
+  }
+
+  listRegisteredHooks(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [event, callbacks] of this.hooks.entries()) {
+      out[event] = callbacks.length;
+    }
+    return out;
+  }
+
+  clearErrors(): void {
+    this.lastErrors = [];
+  }
+
+  private recordError(event: HookEventName, err: unknown): void {
+    const message = err instanceof Error ? err.message : String(err);
+    this.lastErrors.push({
+      event,
+      message,
+      timestamp: new Date().toISOString(),
+    });
+    if (this.lastErrors.length > 50) {
+      this.lastErrors.shift();
+    }
   }
 }
 

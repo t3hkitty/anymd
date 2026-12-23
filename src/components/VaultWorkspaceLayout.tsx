@@ -61,7 +61,9 @@ import {
   type OnboardingPrefs,
 } from './OnboardingModal';
 import { LiveVaultWorkspace } from './LiveVaultWorkspace';
-import { PretentiousBujoWorkspace } from './PretentiousBujoWorkspace';
+const PretentiousBujoWorkspace = React.lazy(() =>
+  import('./PretentiousBujoWorkspace').then((m) => ({ default: m.PretentiousBujoWorkspace }))
+);
 import type { PickedVaultFile } from '../utils/localFilePicker';
 import { loadStickyPrefs } from '../utils/stickyPrefs';
 import { UnifiedImportStudioModal } from './UnifiedImportStudioModal';
@@ -2425,17 +2427,25 @@ export const VaultWorkspaceLayout: React.FC = () => {
                     <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-amber-500 flex items-center gap-1.5">
                       📓 Pretentious Leather Journal &amp; Bujo (Rnote → Excalidraw)
                     </h4>
-                    <PretentiousBujoWorkspace
-                      files={liveVaultFiles}
-                      onFilesChange={(next) => {
-                        setLiveVaultFiles(next);
-                        try {
-                          localStorage.setItem('anymd_last_picked_files_v1', JSON.stringify(next));
-                        } catch {
-                          // Ignore storage quota errors
-                        }
-                      }}
-                    />
+                    <React.Suspense
+                      fallback={
+                        <div className="border-2 border-black bg-[#1E1E2E] p-3 font-mono text-xs text-[#FFFBEB]">
+                          Loading Bujo Studio...
+                        </div>
+                      }
+                    >
+                      <PretentiousBujoWorkspace
+                        files={liveVaultFiles}
+                        onFilesChange={(next) => {
+                          setLiveVaultFiles(next);
+                          try {
+                            localStorage.setItem('anymd_last_picked_files_v1', JSON.stringify(next));
+                          } catch {
+                            // Ignore storage quota errors
+                          }
+                        }}
+                      />
+                    </React.Suspense>
                   </div>
                 )}
               </div>

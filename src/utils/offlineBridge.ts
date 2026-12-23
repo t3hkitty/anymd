@@ -6,6 +6,7 @@ import {
   getFileExtension,
   type PickedVaultFile,
 } from './localFilePicker';
+import { AnymdHookRegistry } from '../anymd-core/AnymdHooks';
 
 export const DEFAULT_VAULT_ID = 'anymd-local';
 
@@ -843,6 +844,13 @@ export async function syncJournalFolderViaRcloneRc(options: {
       timeoutMs
     );
     if (res.ok) {
+      AnymdHookRegistry.trigger('onCloudSync', {
+        remote: fsName,
+        direction,
+        srcFs,
+        dstFs,
+        ok: true,
+      });
       return {
         ok: true,
         command,
@@ -852,6 +860,14 @@ export async function syncJournalFolderViaRcloneRc(options: {
       };
     }
     const errText = await res.text().catch(() => '');
+    AnymdHookRegistry.trigger('onCloudSync', {
+      remote: fsName,
+      direction,
+      srcFs,
+      dstFs,
+      ok: false,
+      status: res.status,
+    });
     return {
       ok: false,
       command,
@@ -860,6 +876,14 @@ export async function syncJournalFolderViaRcloneRc(options: {
       message: `rclone RC returned HTTP ${res.status}${errText ? `: ${errText.slice(0, 140)}` : ''}`,
     };
   } catch (err) {
+    AnymdHookRegistry.trigger('onCloudSync', {
+      remote: fsName,
+      direction,
+      srcFs,
+      dstFs,
+      ok: false,
+      error: err instanceof Error ? err.message : 'unreachable',
+    });
     return {
       ok: false,
       command,

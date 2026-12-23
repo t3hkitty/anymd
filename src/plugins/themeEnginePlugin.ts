@@ -277,7 +277,7 @@ export const DEFAULT_PLUGINS: (PluginManifest & { version: string })[] = [
     id: 'plugin-pretentious-leather-journal',
     name: 'Pretentious Leather Journal & Bujo Bundle',
     version: '1.0.0',
-    description: 'Pretentious leather-bound bullet journal (Bujo) dashboard with rich Excalidraw sketching/drawing board integration for daily custom layouts and spreads.',
+    description: 'Pretentious leather-bound bullet journal (Bujo) dashboard with optional Excalidraw layout/diagramming board (MS Publisher counter) and Rnote freehand sketching bridge.',
     author: 'Anymd Core',
     enabledByDefault: true,
     category: 'journal'
