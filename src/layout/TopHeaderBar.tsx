@@ -11,6 +11,8 @@ interface TopHeaderBarProps {
   syncTime: string;
   onManualRefresh: () => void;
   onToggleSettings: () => void;
+  onOpenWritr?: () => void;
+  isWritrActive?: boolean;
   activeTask?: string;
   vaultWorth?: number;
   costPerEntry?: number;
@@ -23,6 +25,8 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
   syncTime,
   onManualRefresh,
   onToggleSettings,
+  onOpenWritr,
+  isWritrActive = false,
   activeTask = 'Build Vault Manager & MBB Telemetry',
   vaultWorth = 1420,
   costPerEntry = 10,
@@ -80,18 +84,33 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
   };
 
   return (
-    <header className="flex flex-col md:flex-row items-center justify-between px-6 py-3 bg-neutral-950/80 border-b border-neutral-800 backdrop-blur-md gap-3">
-      {/* Top Left: Logo & Modes */}
-      <div className="flex items-center space-x-4">
-        <h1 className="text-xl font-bold font-mono tracking-wider text-neutral-100 flex items-center">
+    <header className="writr-no-print flex w-full max-w-full flex-wrap items-center justify-between px-4 py-2.5 bg-neutral-950/80 border-b border-neutral-800 backdrop-blur-md gap-2">
+      {/* Top Left: Logo, writr Launcher & Modes */}
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <h1 className="text-xl font-bold font-mono tracking-wider text-neutral-100 flex items-center shrink-0">
           🐱 anymd
         </h1>
-        <div className="flex bg-neutral-900 border border-neutral-800 rounded-xl p-0.5 space-x-1">
+        {onOpenWritr && (
+          <button
+            type="button"
+            data-testid="topbar-writr-launcher"
+            aria-pressed={isWritrActive}
+            onClick={onOpenWritr}
+            className={`shrink-0 rounded-none border-2 border-black px-2.5 py-1 font-mono text-xs font-bold shadow-[2px_2px_0px_#000] transition-colors cursor-pointer ${
+              isWritrActive
+                ? 'bg-[#FFFBEB] text-black'
+                : 'bg-[#E6E6FA] text-black hover:bg-[#FFFBEB]'
+            }`}
+          >
+            ✨ writr / Jrnlr
+          </button>
+        )}
+        <div className="flex flex-wrap bg-neutral-900 border border-neutral-800 rounded-xl p-0.5 gap-0.5">
           {(['WORK', 'PLAY', 'PERSONAL', 'STUDENT'] as ModeType[]).map((mode) => (
             <button
               key={mode}
               onClick={() => onModeChange(mode)}
-              className={`px-3 py-1 font-mono text-xs rounded-lg transition-all cursor-pointer ${
+              className={`px-2.5 py-1 font-mono text-xs rounded-lg transition-all cursor-pointer ${
                 activeMode === mode
                   ? 'bg-sky-950 text-sky-300 font-bold border border-sky-600/50 shadow-inner'
                   : 'text-neutral-400 hover:text-neutral-200'

@@ -1,4 +1,11 @@
 import { loadStickyPrefs, saveStickyPrefs, saveLinkedExistingVault } from './stickyPrefs';
+import { AnymdHookRegistry } from '../anymd-core/AnymdHooks';
+import {
+  loadScanIgnoreDirs,
+  normalizeVaultRelPath,
+  shouldIgnoreScanPath,
+  type ScanIgnoreOptions,
+} from './vaultNavigation';
 
 export interface PickedVaultFile {
   name: string;
@@ -182,7 +189,8 @@ function makePreviewUrlForFile(file: File, name: string, vectorContent: string):
 
 export async function readFilesFromInputList(
   files: FileList | File[] | null | undefined,
-  onProgress?: (parsed: number, total: number, errorCount: number) => void
+  onProgress?: (parsed: number, total: number, errorCount: number) => void,
+  ignoreOpts?: ScanIgnoreOptions
 ): Promise<PickedVaultFile[]> {
   if (!files) return [];
   const all = Array.from(files);
@@ -190,16 +198,41 @@ export async function readFilesFromInputList(
   const out: PickedVaultFile[] = [];
   let errorCount = 0;
 
+  // When a browser <input webkitdirectory> picks a single root folder (e.g. `meow-vault/...`
+  // or `kittlib/...`), treat that sole wrapper segment as explicitScope so picking `kittlib`
+  // directly scans it while picking `meow-vault` skips `meow-vault/kittlib/...`.
+  const firstSegments = new Set<string>();
+  let slashCount = 0;
+  for (const file of all) {
+    const rawRel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+    const normRel = normalizeVaultRelPath(rawRel);
+    const slashIdx = normRel.indexOf('/');
+    if (slashIdx > 0) {
+      slashCount++;
+      firstSegments.add(normRel.slice(0, slashIdx));
+    }
+  }
+  const sharedRoot =
+    slashCount > 0 && firstSegments.size === 1 ? Array.from(firstSegments)[0] : undefined;
+  const effectiveIgnoreOpts: ScanIgnoreOptions = {
+    ...ignoreOpts,
+    ignoreDirs: ignoreOpts?.ignoreDirs ?? loadScanIgnoreDirs(),
+    explicitScope: ignoreOpts?.explicitScope ?? sharedRoot,
+  };
+
   for (let idx = 0; idx < total; idx++) {
     const file = all[idx];
     try {
+      const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+      if (shouldIgnoreScanPath(rel, { ...effectiveIgnoreOpts, isDirectory: false })) {
+        continue;
+      }
       const fileSize = file.size ?? 0;
       const isMassive = fileSize >= 200 * 1024 * 1024;
       const isVector = isVectorTextExt(file.name) && fileSize < 10 * 1024 * 1024;
       const isText = (!isMassive && isAcceptedVaultFile(file.name)) || isVector;
       const content = isText ? await file.text() : '';
       const previewUrl = makePreviewUrlForFile(file, file.name, isVector ? content : '');
-      const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
       out.push({
         name: file.name,
         relativePath: rel,
@@ -218,14 +251,41 @@ export async function readFilesFromInputList(
       onProgress?.(idx + 1, total, errorCount);
     }
   }
+  AnymdHookRegistry.trigger('onFileDiscovered', {
+    count: out.length,
+    source: 'input-list',
+    files: out.map((f) => f.relativePath),
+  });
   return out;
+}
+
+const lastSkippedDirHandles = new Map<string, any>();
+let lastSkippedDirs: string[] = [];
+let lastDiscoveredDirs: string[] = [];
+
+export function getLastSkippedDirs(): string[] {
+  return [...lastSkippedDirs];
+}
+
+export function getLastDiscoveredDirs(): string[] {
+  return [...lastDiscoveredDirs];
 }
 
 async function readDirectoryHandleRecursive(
   dirHandle: any,
-  prefix = ''
+  prefix = '',
+  ignoreOpts?: ScanIgnoreOptions,
+  stats?: { skippedDirs: string[]; discoveredDirs: string[] }
 ): Promise<PickedVaultFile[]> {
   const out: PickedVaultFile[] = [];
+  const resolvedIgnoreDirs = ignoreOpts?.ignoreDirs ?? loadScanIgnoreDirs();
+  const effectiveOpts: ScanIgnoreOptions = { ...ignoreOpts, ignoreDirs: resolvedIgnoreDirs };
+  const includeSet = new Set(
+    (effectiveOpts.includeIgnored ?? [])
+      .map((d) => normalizeVaultRelPath(d).toLowerCase())
+      .filter(Boolean)
+  );
+
   for await (const [name, handle] of dirHandle.entries()) {
     const relPath = prefix ? `${prefix}/${name}` : name;
     if (handle.kind === 'file') {
@@ -245,8 +305,24 @@ async function readDirectoryHandleRecursive(
         isAnymdDb: isAnymdDbFile(name),
         previewUrl,
       });
-    } else if (handle.kind === 'directory' && !name.startsWith('.')) {
-      const nested = await readDirectoryHandleRecursive(handle, relPath);
+    } else if (handle.kind === 'directory') {
+      const explicitlyIncluded =
+        Boolean(effectiveOpts.disableDefaultIgnores) ||
+        includeSet.has(name.toLowerCase()) ||
+        includeSet.has(normalizeVaultRelPath(relPath).toLowerCase());
+      const ignored =
+        !explicitlyIncluded &&
+        (shouldIgnoreScanPath(relPath, { ...effectiveOpts, isDirectory: true }) ||
+          name.startsWith('.'));
+
+      if (ignored) {
+        stats?.skippedDirs.push(relPath);
+        lastSkippedDirHandles.set(relPath, handle);
+        continue;
+      }
+
+      stats?.discoveredDirs.push(relPath);
+      const nested = await readDirectoryHandleRecursive(handle, relPath, effectiveOpts, stats);
       out.push(...nested);
     }
   }
@@ -255,10 +331,70 @@ async function readDirectoryHandleRecursive(
 
 let lastDirectoryHandle: any = null;
 
-export async function rescanLastDirectoryHandle(): Promise<PickedVaultFile[] | null> {
+export function getLastDirectoryHandle(): any {
+  return lastDirectoryHandle;
+}
+
+export function setLastDirectoryHandleForTests(handle: any): void {
+  lastDirectoryHandle = handle;
+}
+
+export async function scanSkippedSubfolderHandle(
+  relPath: string
+): Promise<PickedVaultFile[] | null> {
+  const clean = normalizeVaultRelPath(relPath);
+  if (!clean) return null;
+  let key = clean;
+  let handle = lastSkippedDirHandles.get(clean);
+  if (!handle) {
+    for (const [k, v] of lastSkippedDirHandles.entries()) {
+      if (k.toLowerCase() === clean.toLowerCase()) {
+        key = k;
+        handle = v;
+        break;
+      }
+    }
+  }
+  if (!handle) return null;
+
+  try {
+    const stats = { skippedDirs: [] as string[], discoveredDirs: [key] };
+    const files = await readDirectoryHandleRecursive(
+      handle,
+      key,
+      { disableDefaultIgnores: true },
+      stats
+    );
+    lastSkippedDirHandles.delete(key);
+    lastSkippedDirs = lastSkippedDirs.filter((d) => d.toLowerCase() !== key.toLowerCase());
+    lastDiscoveredDirs = Array.from(new Set([...lastDiscoveredDirs, ...stats.discoveredDirs]));
+    AnymdHookRegistry.trigger('onFileDiscovered', {
+      count: files.length,
+      source: 'fsa-include-ignored',
+      files: files.map((f) => f.relativePath),
+    });
+    return files;
+  } catch {
+    return null;
+  }
+}
+
+export async function rescanLastDirectoryHandle(
+  ignoreOpts?: ScanIgnoreOptions
+): Promise<PickedVaultFile[] | null> {
   if (!lastDirectoryHandle) return null;
   try {
-    return await readDirectoryHandleRecursive(lastDirectoryHandle);
+    lastSkippedDirHandles.clear();
+    const stats = { skippedDirs: [] as string[], discoveredDirs: [] as string[] };
+    const files = await readDirectoryHandleRecursive(lastDirectoryHandle, '', ignoreOpts, stats);
+    lastSkippedDirs = stats.skippedDirs;
+    lastDiscoveredDirs = stats.discoveredDirs;
+    AnymdHookRegistry.trigger('onFileDiscovered', {
+      count: files.length,
+      source: 'fsa-rescan',
+      files: files.map((f) => f.relativePath),
+    });
+    return files;
   } catch {
     return null;
   }
@@ -270,8 +406,15 @@ export async function rescanLastDirectoryHandle(): Promise<PickedVaultFile[] | n
  * on mobile browsers or when `showDirectoryPicker` throws SecurityError/NotAllowedError.
  */
 export async function pickVaultFolder(
-  fallbackInput: HTMLInputElement | null
-): Promise<{ mode: 'fsa' | 'input-fallback' | 'cancelled'; files: PickedVaultFile[] }> {
+  fallbackInput: HTMLInputElement | null,
+  ignoreOpts?: ScanIgnoreOptions
+): Promise<{
+  mode: 'fsa' | 'input-fallback' | 'cancelled';
+  files: PickedVaultFile[];
+  rootName?: string;
+  skippedDirs?: string[];
+  discoveredDirs?: string[];
+}> {
   const hasFsa =
     typeof window !== 'undefined' &&
     typeof (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function';
@@ -283,8 +426,23 @@ export async function pickVaultFolder(
       }).showDirectoryPicker;
       const dirHandle = await picker({ mode: 'readwrite' });
       lastDirectoryHandle = dirHandle;
-      const files = await readDirectoryHandleRecursive(dirHandle);
-      return { mode: 'fsa', files };
+      lastSkippedDirHandles.clear();
+      const stats = { skippedDirs: [] as string[], discoveredDirs: [] as string[] };
+      const files = await readDirectoryHandleRecursive(dirHandle, '', ignoreOpts, stats);
+      lastSkippedDirs = stats.skippedDirs;
+      lastDiscoveredDirs = stats.discoveredDirs;
+      AnymdHookRegistry.trigger('onFileDiscovered', {
+        count: files.length,
+        source: 'fsa',
+        files: files.map((f) => f.relativePath),
+      });
+      return {
+        mode: 'fsa',
+        files,
+        rootName: typeof dirHandle.name === 'string' && dirHandle.name ? dirHandle.name : undefined,
+        skippedDirs: stats.skippedDirs,
+        discoveredDirs: stats.discoveredDirs,
+      };
     } catch (err: unknown) {
       const errName = err instanceof Error ? err.name : '';
       if (errName === 'AbortError') {

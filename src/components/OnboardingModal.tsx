@@ -1219,8 +1219,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                       <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#C4B5FD]">
                         <input
                           type="checkbox"
-                          checked={st.enabled}
+                          checked={mod.locked ? true : st.enabled}
+                          disabled={Boolean(mod.locked)}
                           onChange={(e) => {
+                            if (mod.locked) return;
                             const checked = e.target.checked;
                             setModuleStates((prev) => ({
                               ...prev,
@@ -1234,7 +1236,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                               },
                             }));
                           }}
-                          className="rounded border-[#8B5CF6]/50 bg-[#0F0D24]"
+                          className="rounded border-[#8B5CF6]/50 bg-[#0F0D24] disabled:opacity-60"
                         />
                         <span>{mod.name}</span>
                       </span>

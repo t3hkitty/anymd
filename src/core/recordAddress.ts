@@ -100,9 +100,14 @@ export function parseRecordAddress(rawInput: string): ParsedRecordAddress | null
   const raw = (rawInput || '').trim();
   if (!raw) return null;
 
-  // anymd://<vault>/<path>[#<serialId>][@<field>]
-  if (raw.startsWith('anymd://')) {
-    const rest = raw.slice('anymd://'.length);
+  // anymd://<vault>/<path>[#<serialId>][@<field>] or vaultr://<volume>/<path>[#<serialId>][@<field>]
+  const uriPrefixMatch = raw.match(/^(anymd|vaultr):\/\//i);
+  if (uriPrefixMatch) {
+    const rest = raw
+      .slice(uriPrefixMatch[0].length)
+      .replace(/\\/g, '/')
+      .replace(/\/{2,}/g, '/')
+      .replace(/^\/+/, '');
     const slashIdx = rest.indexOf('/');
     if (slashIdx <= 0) return null;
     const vault = decodeURIComponent(rest.slice(0, slashIdx));

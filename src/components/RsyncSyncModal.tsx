@@ -172,7 +172,7 @@ export const RsyncSyncModal: React.FC<RsyncSyncModalProps> = ({ isOpen, onClose 
           )}
 
           {/* Filter & Options Checkboxes */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
             <label className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center space-x-2 cursor-pointer">
               <input
                 type="checkbox"
@@ -189,15 +189,6 @@ export const RsyncSyncModal: React.FC<RsyncSyncModalProps> = ({ isOpen, onClose 
                 onChange={(e) => setConfig(prev => ({ ...prev, deleteExtraneousFiles: e.target.checked }))}
               />
               <span className="text-amber-400">Delete Remote (--delete)</span>
-            </label>
-
-            <label className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center space-x-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={config.dryRunMode}
-                onChange={(e) => setConfig(prev => ({ ...prev, dryRunMode: e.target.checked }))}
-              />
-              <span className="text-sky-300">Dry Run (--dry-run)</span>
             </label>
           </div>
 

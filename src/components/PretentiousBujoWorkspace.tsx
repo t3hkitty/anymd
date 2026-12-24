@@ -25,6 +25,8 @@ import type { PickedVaultFile } from '../utils/localFilePicker';
 import { getFileExtension } from '../utils/localFilePicker';
 import { parseYamlFrontmatter, stringifyYamlFrontmatter } from '../utils/yamlFrontmatterParser';
 import { syncJournalFolderViaRcloneRc } from '../utils/offlineBridge';
+import { AnymdHookRegistry } from '../anymd-core/AnymdHooks';
+import { atomicUpsertVaultFileSync } from '../extensions/atomicFlatFile';
 
 export interface PretentiousBujoWorkspaceProps {
   files: PickedVaultFile[];
@@ -326,26 +328,21 @@ export const PretentiousBujoWorkspace: React.FC<PretentiousBujoWorkspaceProps> =
       patternId: activeStencil.pattern_id || PATTERN_LEATHERBOUND_STENCIL,
       values: placeholderValues,
     });
-    const now = Date.now();
-    const pageFile: PickedVaultFile = {
-      name: getBaseName(doc.pagePath),
-      relativePath: doc.pagePath,
-      content: doc.pageContent,
-      lastModified: now,
-      size: doc.pageContent.length,
-      ext: '.md',
-      isAnymdDb: true,
-    };
-    const sidecarFile: PickedVaultFile = {
-      name: getBaseName(doc.sidecarPath),
-      relativePath: doc.sidecarPath,
-      content: doc.sidecarContent,
-      lastModified: now,
-      size: doc.sidecarContent.length,
-      ext: '.yaml',
-      isAnymdDb: true,
-    };
-    onFilesChange(upsertVaultFiles(files, [pageFile, sidecarFile]));
+    const pageRes = atomicUpsertVaultFileSync(files, doc.pagePath, doc.pageContent, {
+      reason: 'bujo_create_page',
+    });
+    const sidecarRes = atomicUpsertVaultFileSync(
+      pageRes.nextFiles,
+      doc.sidecarPath,
+      doc.sidecarContent,
+      { reason: 'bujo_create_sidecar' }
+    );
+    AnymdHookRegistry.trigger('onNoteCreated', {
+      path: doc.pagePath,
+      sidecarPath: doc.sidecarPath,
+      source: BUJO_BUNDLE_ID,
+    });
+    onFilesChange(sidecarRes.nextFiles);
     setSelectedPagePath(doc.pagePath);
     setDraftBody(parseYamlFrontmatter(doc.pageContent).body);
     setNewPageTitle('');
@@ -383,17 +380,6 @@ export const PretentiousBujoWorkspace: React.FC<PretentiousBujoWorkspaceProps> =
       const pageContent = stringifyYamlFrontmatter(nextMeta, targetBody);
       assertPlainTextBujoContent(pageContent);
 
-      const now = Date.now();
-      const pageFile: PickedVaultFile = {
-        name: getBaseName(targetPath),
-        relativePath: targetPath,
-        content: pageContent,
-        lastModified: now,
-        size: pageContent.length,
-        ext: '.md',
-        isAnymdDb: true,
-      };
-
       const sidecarPath = `${normPath(targetPath)}.anymd.yaml`;
       const existingValues = activePageSidecar
         ? extractPlaceholderValuesFromSidecar(activePageSidecar.content || '')
@@ -419,20 +405,22 @@ export const PretentiousBujoWorkspace: React.FC<PretentiousBujoWorkspaceProps> =
         '',
       ].join('\n');
 
-      const sidecarFile: PickedVaultFile = {
-        name: getBaseName(sidecarPath),
-        relativePath: sidecarPath,
-        content: sidecarContent,
-        lastModified: now,
-        size: sidecarContent.length,
-        ext: '.yaml',
-        isAnymdDb: true,
-      };
+      const pageRes = atomicUpsertVaultFileSync(files, targetPath, pageContent, {
+        reason: 'bujo_save_page',
+      });
+      const sidecarRes = atomicUpsertVaultFileSync(
+        pageRes.nextFiles,
+        sidecarPath,
+        sidecarContent,
+        { reason: 'bujo_save_sidecar' }
+      );
 
-      onFilesChange(upsertVaultFiles(files, [pageFile, sidecarFile]));
+      onFilesChange(sidecarRes.nextFiles);
       setSelectedPagePath(targetPath);
       setDraftBody(targetBody);
-      setStatusMessage(`✨ Saved plain-text ${targetPath} (zero binary data)`);
+      setStatusMessage(
+        `✨ Saved plain-text ${targetPath}${pageRes.bakPath ? ` (.bak snapshot created)` : ''} (zero binary data)`
+      );
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Failed to save .bujo.md');
     }

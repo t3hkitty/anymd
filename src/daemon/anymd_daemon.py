@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import uvicorn
 import re
 import os
+import shutil
 import sys
 import tempfile
 import hashlib
@@ -138,8 +139,20 @@ class AnyMDEngine:
         }
 
     def atomic_write_yaml(self, file_path: Path, data: Dict[str, Any], body_text: str = "") -> None:
-        """Atomic write using tempfile and os.replace (temp -> verify -> os.replace)"""
+        """Atomic write with .bak snapshot + tempfile + os.replace (backup -> temp -> verify -> os.replace)"""
         file_path.parent.mkdir(parents=True, exist_ok=True)
+        if file_path.exists():
+            bak_path = file_path.with_name(f"{file_path.name}.bak")
+            bak_fd, bak_tmp = tempfile.mkstemp(dir=file_path.parent, prefix=".tmp-anymd-bak-")
+            try:
+                with open(file_path, 'rb') as src_f, os.fdopen(bak_fd, 'wb') as dst_f:
+                    shutil.copyfileobj(src_f, dst_f)
+                os.replace(bak_tmp, bak_path)
+            except Exception:
+                if os.path.exists(bak_tmp):
+                    os.remove(bak_tmp)
+                raise
+
         fd, tmp_path = tempfile.mkstemp(dir=file_path.parent, prefix=".tmp-anymd-", suffix=".md")
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
@@ -773,6 +786,39 @@ def rclone_cat_file(remote: str = Query(...), path: str = Query(...)):
         return StreamingResponse(stream_iter(), media_type=content_type)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Streaming error: {str(e)}")
+
+
+class RunnerJobPayload(BaseModel):
+    tool: str
+    args: List[str] = Field(default_factory=list)
+    output_path: Optional[str] = None
+    timeout_s: int = 120
+
+
+@app.get("/api/runner/capabilities")
+def get_runner_capabilities():
+    from scripts.runner_queue import probe_capabilities
+    return probe_capabilities()
+
+
+@app.get("/api/runner/jobs")
+def get_runner_jobs(limit: int = Query(50, ge=1, le=200)):
+    from scripts.runner_queue import list_jobs
+    return {"jobs": list_jobs(limit=limit)}
+
+
+@app.post("/api/runner/jobs")
+def post_runner_job(req: RunnerJobPayload):
+    from scripts.runner_queue import run_job
+    try:
+        return run_job(
+            tool=req.tool,
+            args=req.args,
+            output_path=req.output_path,
+            timeout_s=req.timeout_s,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 if __name__ == "__main__":

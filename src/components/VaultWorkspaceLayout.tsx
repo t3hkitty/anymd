@@ -60,8 +60,11 @@ import {
   DEFAULT_ONBOARDING_PREFS,
   type OnboardingPrefs,
 } from './OnboardingModal';
-import { LiveVaultWorkspace } from './LiveVaultWorkspace';
-import { PretentiousBujoWorkspace } from './PretentiousBujoWorkspace';
+import { LiveVaultWorkspace, type WorkspaceTab } from './LiveVaultWorkspace';
+import { WritrWorkspace } from '../extensions/writrWorkspace';
+const PretentiousBujoWorkspace = React.lazy(() =>
+  import('./PretentiousBujoWorkspace').then((m) => ({ default: m.PretentiousBujoWorkspace }))
+);
 import type { PickedVaultFile } from '../utils/localFilePicker';
 import { loadStickyPrefs } from '../utils/stickyPrefs';
 import { UnifiedImportStudioModal } from './UnifiedImportStudioModal';
@@ -93,7 +96,7 @@ import {
   getKawaiiBadge
 } from '../plugins/anymdCorePlugins';
 
-type MainTab = 'vaults' | 'drafting' | 'inputs' | 'processed' | 'all' | 'settings' | 'community' | 'vault-manager';
+type MainTab = 'vaults' | 'writr' | 'drafting' | 'inputs' | 'processed' | 'all' | 'settings' | 'community' | 'vault-manager';
 type VaultId = string;
 
 
@@ -171,6 +174,18 @@ export const VaultWorkspaceLayout: React.FC = () => {
     return [];
   });
   const [isLiveVaultMode, setIsLiveVaultMode] = useState<boolean>(true);
+  const [requestedWorkspaceTab, setRequestedWorkspaceTab] = useState<{
+    tab: WorkspaceTab;
+    nonce: number;
+  } | null>(null);
+  const [liveWorkspaceTab, setLiveWorkspaceTab] = useState<WorkspaceTab>('vault');
+  const handleLaunchWritr = () => {
+    setShowControlCenter(false);
+    setIsOnboardingOpen(false);
+    setIsLiveVaultMode(true);
+    setActiveTab('writr');
+    setRequestedWorkspaceTab({ tab: 'writr', nonce: Date.now() });
+  };
   const [testingMode, setTestingMode] = useState<boolean>(() => loadTestingMode());
   const [isTestingMenuOpen, setIsTestingMenuOpen] = useState<boolean>(false);
   const [isSandboxBuilderOpen, setIsSandboxBuilderOpen] = useState<boolean>(false);
@@ -996,15 +1011,38 @@ export const VaultWorkspaceLayout: React.FC = () => {
   if (isLiveVaultMode) {
     return (
       <>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-[#0d0b14] px-4 py-1.5 text-[11px]">
-          <div className="flex items-center gap-2">
+        <div className="writr-no-print flex w-full max-w-full flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-[#0d0b14] px-4 py-1.5 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="top-writr-launcher"
+              aria-pressed={liveWorkspaceTab === 'writr'}
+              onClick={handleLaunchWritr}
+              className={`shrink-0 rounded-none border-2 border-black px-2.5 py-0.5 font-mono text-[11px] font-bold shadow-[2px_2px_0px_#000] transition-colors ${
+                liveWorkspaceTab === 'writr'
+                  ? 'bg-[#FFFBEB] text-black'
+                  : 'bg-[#E6E6FA] text-black hover:bg-[#FFFBEB]'
+              }`}
+            >
+              ✨ writr / Jrnlr
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowControlCenter(false);
+                setRequestedWorkspaceTab({ tab: 'vault', nonce: Date.now() });
+              }}
+              className="shrink-0 rounded border border-[#8B5CF6]/40 bg-[#151221] px-2 py-0.5 text-[11px] font-semibold text-[#C4B5FD] hover:bg-[#8B5CF6]/20"
+            >
+              Vault
+            </button>
             {testingMode && (
               <span className="rounded border border-amber-500/50 bg-amber-950/40 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
                 TESTING MODE • POPUPS SUPPRESSED
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {!adminSession ? (
               <button
                 type="button"
@@ -1156,6 +1194,8 @@ export const VaultWorkspaceLayout: React.FC = () => {
         )}
         <LiveVaultWorkspace
           files={liveVaultFiles}
+          requestedTab={requestedWorkspaceTab}
+          onActiveTabChange={setLiveWorkspaceTab}
           onOpenOnboarding={() => setIsOnboardingOpen(true)}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onFilesLoaded={(files) => {
@@ -1264,6 +1304,8 @@ export const VaultWorkspaceLayout: React.FC = () => {
           syncTime={syncTime}
           onManualRefresh={() => refreshVault(activeVault)}
           onToggleSettings={() => setIsSettingsOpen(!isSettingsOpen)}
+          onOpenWritr={handleLaunchWritr}
+          isWritrActive={activeTab === 'writr'}
         />
 
         {/* Categories Strip */}
@@ -1303,6 +1345,20 @@ export const VaultWorkspaceLayout: React.FC = () => {
               }}
               onExternalOpen={() => {
                 alert('Triggered Mock: shell.openPath for external editing of vault_settings.yaml');
+              }}
+            />
+          )}
+
+          {activeTab === 'writr' && (
+            <WritrWorkspace
+              files={liveVaultFiles}
+              onFilesChange={(next) => {
+                setLiveVaultFiles(next);
+                try {
+                  localStorage.setItem('anymd_last_picked_files_v1', JSON.stringify(next));
+                } catch {
+                  // Ignore storage quota errors
+                }
               }}
             />
           )}
@@ -2425,17 +2481,25 @@ export const VaultWorkspaceLayout: React.FC = () => {
                     <h4 className="text-xs font-mono font-bold uppercase tracking-wider text-amber-500 flex items-center gap-1.5">
                       📓 Pretentious Leather Journal &amp; Bujo (Rnote → Excalidraw)
                     </h4>
-                    <PretentiousBujoWorkspace
-                      files={liveVaultFiles}
-                      onFilesChange={(next) => {
-                        setLiveVaultFiles(next);
-                        try {
-                          localStorage.setItem('anymd_last_picked_files_v1', JSON.stringify(next));
-                        } catch {
-                          // Ignore storage quota errors
-                        }
-                      }}
-                    />
+                    <React.Suspense
+                      fallback={
+                        <div className="border-2 border-black bg-[#1E1E2E] p-3 font-mono text-xs text-[#FFFBEB]">
+                          Loading Bujo Studio...
+                        </div>
+                      }
+                    >
+                      <PretentiousBujoWorkspace
+                        files={liveVaultFiles}
+                        onFilesChange={(next) => {
+                          setLiveVaultFiles(next);
+                          try {
+                            localStorage.setItem('anymd_last_picked_files_v1', JSON.stringify(next));
+                          } catch {
+                            // Ignore storage quota errors
+                          }
+                        }}
+                      />
+                    </React.Suspense>
                   </div>
                 )}
               </div>

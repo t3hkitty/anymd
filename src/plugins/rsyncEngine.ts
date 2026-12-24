@@ -27,9 +27,6 @@ export function generateRsyncCommand(config: RsyncConfig): string {
   if (config.deleteExtraneousFiles) {
     flags += ' --delete';
   }
-  if (config.dryRunMode) {
-    flags += ' --dry-run';
-  }
 
   // SSH Key flag
   let sshFlag = '';

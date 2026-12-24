@@ -27,7 +27,7 @@ import {
   loadModuleStates,
   applyModuleSelections,
   type ModuleEnableState,
-} from '../anymd-core/moduleRegistry';
+} from './moduleRegistry';
 import {
   loadNightMode,
   saveNightMode,
@@ -930,11 +930,11 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               </label>
             </div>
 
-            {/* Modules & Extensions (Vaultr, AnyZip & Downloadable) */}
+            {/* Modules & Extensions — "Install What You Need" Modular Dashboard */}
             <div className="pt-2 space-y-1.5 border-t border-neutral-800">
               <div className="flex items-center justify-between">
                 <div className="text-[11px] font-semibold text-[#C4B5FD]">
-                  Modules &amp; Extensions
+                  Install What You Need — Modular Packs
                 </div>
                 {settingsSavedToast && (
                   <span role="status" aria-live="polite" className="text-[10px] font-mono text-emerald-300">
@@ -944,34 +944,44 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               </div>
               {DEFAULT_ONBOARDING_MODULES.map((mod) => {
                 const st = moduleStates[mod.id] ?? {
-                  enabled: mod.defaultEnabled,
+                  enabled: mod.locked ? true : mod.defaultEnabled,
                   status: mod.kind === 'preinstalled-local' ? 'Ready (Local)' : 'Disabled',
                 };
+                const isChecked = mod.locked ? true : st.enabled;
                 return (
                   <label
                     key={mod.id}
-                    className="flex items-center justify-between rounded-lg border border-neutral-800 bg-neutral-950 px-2.5 py-1.5 text-[11px] cursor-pointer"
+                    className={`flex flex-col gap-0.5 rounded-lg border border-neutral-800 bg-neutral-950 px-2.5 py-1.5 text-[11px] ${
+                      mod.locked ? 'cursor-default' : 'cursor-pointer'
+                    }`}
                   >
-                    <span className="inline-flex items-center gap-2 text-neutral-200">
-                      <input
-                        type="checkbox"
-                        checked={st.enabled}
-                        onChange={async (e) => {
-                          const checked = e.target.checked;
-                          const selectedIds = DEFAULT_ONBOARDING_MODULES.filter((m) =>
-                            m.id === mod.id ? checked : Boolean(moduleStates[m.id]?.enabled)
-                          ).map((m) => m.id);
-                          const updated = await applyModuleSelections(selectedIds, 5000);
-                          setModuleStates(updated);
-                          notifyPrefsUpdated();
-                          setSettingsSavedToast('Saved ✓');
-                        }}
-                        className="rounded border-neutral-700 bg-neutral-900"
-                      />
-                      <span>{mod.name}</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-emerald-300">
-                      {st.status}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2 text-neutral-200">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          disabled={Boolean(mod.locked)}
+                          onChange={async (e) => {
+                            if (mod.locked) return;
+                            const checked = e.target.checked;
+                            const selectedIds = DEFAULT_ONBOARDING_MODULES.filter((m) =>
+                              m.locked ? true : m.id === mod.id ? checked : Boolean(moduleStates[m.id]?.enabled)
+                            ).map((m) => m.id);
+                            const updated = await applyModuleSelections(selectedIds, 5000);
+                            setModuleStates(updated);
+                            notifyPrefsUpdated();
+                            setSettingsSavedToast('Saved ✓');
+                          }}
+                          className="rounded border-neutral-700 bg-neutral-900 disabled:opacity-60"
+                        />
+                        <span className="font-semibold">{mod.name}</span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] text-emerald-300">
+                        {mod.locked ? mod.badge : st.status}
+                      </span>
+                    </div>
+                    <span className="pl-5 text-[10px] text-neutral-400">
+                      {mod.description}
                     </span>
                   </label>
                 );
