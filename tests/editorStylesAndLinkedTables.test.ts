@@ -518,7 +518,7 @@ describe('@alias Index Card schemas, backlinks, atomic save & +placeholder scope
       {
         name: 'ch1.md',
         relativePath: 'book/ch1.md',
-        content: '# Opening\nMeet @lyra near +harbor.\nContact alice@lyra.com or +1-555-0199.\n```\n@lyra +harbor\n```\n',
+        content: '# Opening\nMeet @lyra near +harbor.\nContact alice@example.com or +1-555-0199.\n```\n@lyra +harbor\n```\n',
         lastModified: 1,
       },
       {
@@ -534,6 +534,7 @@ describe('@alias Index Card schemas, backlinks, atomic save & +placeholder scope
     expect(backlinks.files.map((g) => g.filePath)).toEqual(['book/ch1.md', 'book/ch2.md']);
     expect(backlinks.files[0].occurrences[0].sectionHeading).toBe('Opening');
     expect(backlinks.files[0].occurrences[0].lineNumber).toBe(2);
+    expect(findAliasBacklinks(files, 'example').totalMatches).toBe(0);
 
     // +placeholder default current-doc replace leaves ch2 untouched
     const curOnly = await replacePlusScopedAtomic(files, 'harbor', 'East Wharf', {
@@ -559,9 +560,10 @@ describe('@alias Index Card schemas, backlinks, atomic save & +placeholder scope
     });
     expect(aliasReplaced.totalReplacements).toBe(2);
     expect(aliasReplaced.bakPaths.sort()).toEqual(['book/ch1.md.bak', 'book/ch2.md.bak']);
+    expect((await resolveAliasGloballyAtomic(files, 'example', 'REPLACED', { scope: 'vault' })).totalReplacements).toBe(0);
     const ch1 = aliasReplaced.nextFiles.find((f) => f.relativePath === 'book/ch1.md')!.content;
     expect(ch1).toContain('Meet Lyra Vance');
-    expect(ch1).toContain('alice@lyra.com');
+    expect(ch1).toContain('alice@example.com');
     expect(ch1).toContain('```\n@lyra +harbor\n```');
   });
 });
