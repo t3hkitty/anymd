@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { AnymdHookRegistry } from '../anymd-core/AnymdHooks';
 import type { PickedVaultFile } from '../utils/localFilePicker';
 import {
@@ -19,44 +20,83 @@ import {
   LINE_HEIGHT_OPTIONS,
   LOCAL_FONT_PACKS,
   SURFACE_THEMES,
+  WCAG_STYLE_COLOR_SWATCHES,
   ZOOM_PRESETS,
   addDocTab,
   applyMarkdownFormat,
+  applySelectionFormatAction,
   buildScrollScriptHighlightSegments,
   computeDocumentMetrics,
+  computeHexContrastRatio,
+  createStylePreset,
   deleteDocTab,
+  deleteStylePreset,
+  duplicateStylePreset,
+  generateMarkdownTable,
+  insertBlockAtCursor,
   loadLocalFontFile,
+  loadStylePresets,
   loadSurfaceConfig,
   parseDocTabs,
+  parseStyledPreviewBlocks,
   renameDocTab,
   resolveScaledSheetPx,
+  resolveStylePresetCss,
   resolveSurfaceFontFamily,
+  saveStylePresetsAtomic,
   saveSurfaceConfig,
+  selectionOverlapsYamlFrontmatter,
   serializeDocTabs,
   stripDocTabMarkers,
   updateDocTabContent,
+  updateStylePreset,
   type DocTabNode,
   type EditorSurfaceConfig,
   type HighlightTokenKind,
   type LocalFontPackId,
   type MarkdownFormatAction,
   type PageWidthId,
+  type SelectionFormatAction,
+  type StyleFontSizeUnit,
+  type StyleIndentUnit,
   type SurfaceThemeId,
+  type TableColumnAlign,
+  type WritrStylePreset,
 } from './editorSurface';
 import './editorSurface.css';
 import {
+  ALIAS_ENTITY_TYPES,
+  ALIAS_TYPE_FIELD_SCHEMAS,
   SCROLL_SLASH_COMMANDS,
   bakeScrollScriptDocument,
+  buildLinkedTableMarkdown,
   convertScrollScriptToken,
   deleteScrollScriptToken,
+  detectBareRngAtCursor,
   evaluateBakeGate,
   executeSlashCommand,
   expandAliasAtCursor,
+  filterRngPoolSuggestions,
+  findAliasBacklinks,
   findScrollScriptTokenAtOffset,
+  loadVaultRngPools,
+  normalizeRngPoolInput,
   parseEntitiesYaml,
+  parseLinkedCellTokens,
+  parseMarkdownTables,
   parseScrollScript,
   renamePlusTokenAcrossFiles,
+  replaceAliasAcrossFiles,
+  replaceBareRngRange,
+  replacePlusScopedAtomic,
+  replacePlusTokenInText,
+  resolveAliasGloballyAtomic,
+  resolveAllLinkedCells,
+  rollRngPoolValue,
+  saveAliasIndexCardAtomic,
+  type AliasEntityType,
   type AliasExpansionMode,
+  type AliasUsageOccurrence,
   type BakeResult,
   type InteractiveScrollToken,
   type ScrollEntity,
@@ -76,6 +116,7 @@ const TOKEN_CLASS_MAP: Record<Exclude<HighlightTokenKind, 'plain'>, string> = {
   plus: 'writr-tok-plus',
   rng: 'writr-tok-rng',
   cmd: 'writr-tok-cmd',
+  link: 'writr-tok-link',
 };
 
 const FORMAT_BUTTONS: ReadonlyArray<{
@@ -223,12 +264,102 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
     y: number;
   } | null>(null);
 
+  // Style Manager state
+  const initialStylesLoad = useMemo(() => loadStylePresets(files), []);
+  const [stylePresets, setStylePresets] = useState<WritrStylePreset[]>(initialStylesLoad.presets);
+  const [stylesPath, setStylesPath] = useState<string>(initialStylesLoad.stylesPath);
+  const [stylesDirty, setStylesDirty] = useState(false);
+  const [isStyleManagerOpen, setIsStyleManagerOpen] = useState(false);
+  const [selectedStyleId, setSelectedStyleId] = useState<string>(
+    initialStylesLoad.presets[0]?.id || 'body'
+  );
+  const [newStyleName, setNewStyleName] = useState('');
+  const [customFgHex, setCustomFgHex] = useState('');
+  const [customBgHex, setCustomBgHex] = useState('');
+  const [stripStyleMarkersOnBake, setStripStyleMarkersOnBake] = useState(true);
+
+  // Live styled & linked preview + link refresh state
+  const [showStyledPreview, setShowStyledPreview] = useState(false);
+  const [linkRefreshTick, setLinkRefreshTick] = useState(0);
+
+  // Selection formatting popover state
+  const [selectionPopover, setSelectionPopover] = useState<{
+    start: number;
+    end: number;
+    x: number;
+    y: number;
+    inFrontmatter: boolean;
+  } | null>(null);
+
+  // Insert Table + Linked Cells modal state
+  const [isTableModalOpen, setIsTableModalOpen] = useState(false);
+  const [tableRows, setTableRows] = useState(3);
+  const [tableCols, setTableCols] = useState(3);
+  const [tableIncludeHeader, setTableIncludeHeader] = useState(true);
+  const [tableAlign, setTableAlign] = useState<TableColumnAlign>('left');
+  const [tableLinkEnabled, setTableLinkEnabled] = useState(false);
+  const [tableLinkMode, setTableLinkMode] = useState<'cell' | 'table'>('cell');
+  const [tableLinkSourcePath, setTableLinkSourcePath] = useState('');
+  const [tableCsvSelectorMode, setTableCsvSelectorMode] = useState<'rowcol' | 'where'>('rowcol');
+  const [tableCsvRow, setTableCsvRow] = useState('1');
+  const [tableCsvCol, setTableCsvCol] = useState('1');
+  const [tableCsvWhereCol, setTableCsvWhereCol] = useState('');
+  const [tableCsvWhereVal, setTableCsvWhereVal] = useState('');
+  const [tableMdSelectorMode, setTableMdSelectorMode] = useState<'yaml' | 'heading' | 'table'>('yaml');
+  const [tableMdKey, setTableMdKey] = useState('');
+  const [tableMdHeading, setTableMdHeading] = useState('');
+  const [tableMdTableRow, setTableMdTableRow] = useState('1');
+  const [tableMdTableCol, setTableMdTableCol] = useState('1');
+  const [tableMdTableIndex, setTableMdTableIndex] = useState('1');
+  const [tableLinkTableKind, setTableLinkTableKind] = useState<'csv' | 'md-table' | 'md-yaml'>('csv');
+
+  // Bare `$rng$` / `/rng` inline popover state
+  const [rngPopover, setRngPopover] = useState<{
+    start: number;
+    end: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [rngInput, setRngInput] = useState('');
+
+  // `@alias` Index Card modal state
+  const [aliasCard, setAliasCard] = useState<{
+    alias: string;
+    type: AliasEntityType;
+    name: string;
+    role: string;
+    traitsText: string;
+    summary: string;
+    fields: Record<string, string>;
+    customEntries: Array<{ key: string; value: string }>;
+    syncWorldBible: boolean;
+    finalTerm: string;
+    replaceScope: 'current' | 'scope' | 'vault';
+  } | null>(null);
+
+  // `+placeholder` quick-replace popover state (defaults to current document)
+  const [plusReplacePopover, setPlusReplacePopover] = useState<{
+    name: string;
+    start: number;
+    end: number;
+    value: string;
+    applyToVault: boolean;
+    x: number;
+    y: number;
+  } | null>(null);
+
   const surfaceRef = useRef<HTMLDivElement>(null);
   const enteredBrowserFullscreenRef = useRef(false);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const fontInputRef = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const selectionPopoverRef = useRef<HTMLDivElement>(null);
+  const rngPopoverRef = useRef<HTMLDivElement>(null);
+  const rngInputRef = useRef<HTMLInputElement>(null);
+  const plusReplacePopoverRef = useRef<HTMLDivElement>(null);
+  const plusReplaceInputRef = useRef<HTMLInputElement>(null);
+  const lastTokenClickRangeRef = useRef<{ start: number; end: number } | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pointerDownRef = useRef<{
     x: number;
@@ -242,6 +373,9 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
   const toggleFullScreenFocus = (next?: boolean) => {
     const entering = typeof next === 'boolean' ? next : !focusBox;
     setTokenPopover(null);
+    setSelectionPopover(null);
+    setRngPopover(null);
+    setPlusReplacePopover(null);
     setFocusBox(entering);
     try {
       if (entering) {
@@ -291,17 +425,58 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!tokenPopover || typeof document === 'undefined') return;
+    if (
+      (!tokenPopover && !selectionPopover && !rngPopover && !plusReplacePopover) ||
+      typeof document === 'undefined'
+    ) {
+      return;
+    }
     const onOutsidePointerDown = (e: Event) => {
       const target = e.target as Node | null;
-      if (popoverRef.current && target && popoverRef.current.contains(target)) {
-        return;
+      if (tokenPopover && (!popoverRef.current || !target || !popoverRef.current.contains(target))) {
+        setTokenPopover(null);
       }
-      setTokenPopover(null);
+      if (
+        selectionPopover &&
+        (!selectionPopoverRef.current || !target || !selectionPopoverRef.current.contains(target))
+      ) {
+        setSelectionPopover(null);
+      }
+      if (
+        plusReplacePopover &&
+        (!plusReplacePopoverRef.current ||
+          !target ||
+          !plusReplacePopoverRef.current.contains(target))
+      ) {
+        setPlusReplacePopover(null);
+      }
+      if (
+        rngPopover &&
+        (!rngPopoverRef.current || !target || !rngPopoverRef.current.contains(target))
+      ) {
+        const endPos = rngPopover.end;
+        setRngPopover(null);
+        setRngInput('');
+        const el = editorRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(endPos, endPos);
+        }
+      }
     };
     document.addEventListener('pointerdown', onOutsidePointerDown);
     return () => document.removeEventListener('pointerdown', onOutsidePointerDown);
-  }, [tokenPopover]);
+  }, [tokenPopover, selectionPopover, rngPopover, plusReplacePopover]);
+
+  // Keep Style Manager synced when vault styles.yaml / .anymd/styles.yaml updates externally
+  useEffect(() => {
+    if (stylesDirty) return;
+    const loaded = loadStylePresets(files);
+    if (loaded.source === 'vault') {
+      setStylePresets(loaded.presets);
+      setStylesPath(loaded.stylesPath);
+    }
+  }, [files, stylesDirty]);
 
   const activeTab = useMemo(
     () => docTabs.find((t) => t.id === activeTabId) ?? docTabs[0],
@@ -330,8 +505,39 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (rngPopover) {
+        const endPos = rngPopover.end;
+        setRngPopover(null);
+        setRngInput('');
+        const el = editorRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(endPos, endPos);
+        }
+        return;
+      }
+      if (plusReplacePopover) {
+        setPlusReplacePopover(null);
+        return;
+      }
+      if (selectionPopover) {
+        setSelectionPopover(null);
+        return;
+      }
       if (tokenPopover) {
         setTokenPopover(null);
+        return;
+      }
+      if (aliasCard) {
+        setAliasCard(null);
+        return;
+      }
+      if (isStyleManagerOpen) {
+        setIsStyleManagerOpen(false);
+        return;
+      }
+      if (isTableModalOpen) {
+        setIsTableModalOpen(false);
         return;
       }
       if (focusBox && !isCandleOpen && !isBakeOpen) {
@@ -340,7 +546,18 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [focusBox, isCandleOpen, isBakeOpen, tokenPopover]);
+  }, [
+    focusBox,
+    isCandleOpen,
+    isBakeOpen,
+    tokenPopover,
+    selectionPopover,
+    rngPopover,
+    plusReplacePopover,
+    aliasCard,
+    isStyleManagerOpen,
+    isTableModalOpen,
+  ]);
 
   const mdFiles = useMemo(() => {
     const pool = activeTagFilter ? filterFilesByVaultrTag(files, activeTagFilter) : files;
@@ -419,9 +636,85 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
     () => buildScrollScriptHighlightSegments(draft, entities),
     [draft, entities]
   );
+  const linkedCells = useMemo(
+    () => resolveAllLinkedCells(draft, files, { basePath: activePath }),
+    [draft, files, activePath, linkRefreshTick]
+  );
+  const docHasStyleOrLinks = useMemo(
+    () =>
+      draft.includes('<!-- anymd:style') ||
+      fullDocumentText.includes('<!-- anymd:style') ||
+      parseLinkedCellTokens(fullDocumentText).length > 0,
+    [draft, fullDocumentText]
+  );
+  const linkSourceCandidates = useMemo(
+    () =>
+      files
+        .filter((f) => {
+          const lower = normalizeVaultRelPath(f.relativePath || f.name).toLowerCase();
+          return (lower.endsWith('.csv') || lower.endsWith('.md')) && !lower.endsWith('.bak');
+        })
+        .sort((a, b) => a.relativePath.localeCompare(b.relativePath)),
+    [files]
+  );
+  const vaultRngPools = useMemo(() => loadVaultRngPools(files), [files]);
+  const availableRngPoolNames = useMemo(() => {
+    const names = new Set<string>(Object.keys(vaultRngPools));
+    for (const r of parsed.rngTokens) {
+      if (r.pool) names.add(r.pool);
+    }
+    return Array.from(names);
+  }, [vaultRngPools, parsed.rngTokens]);
+  const filteredRngSuggestions = useMemo(
+    () => filterRngPoolSuggestions(rngInput, availableRngPoolNames),
+    [rngInput, availableRngPoolNames]
+  );
+  const rngMatchPreview = useMemo(
+    () => rollRngPoolValue(rngInput, vaultRngPools),
+    [rngInput, vaultRngPools]
+  );
+  const selectedStylePreset = useMemo(
+    () => stylePresets.find((p) => p.id === selectedStyleId) ?? stylePresets[0] ?? null,
+    [stylePresets, selectedStyleId]
+  );
+  const buildConfiguredLinkToken = (): string | null => {
+    const cleanSource = normalizeVaultRelPath(tableLinkSourcePath);
+    if (!cleanSource) return null;
+    if (cleanSource.toLowerCase().endsWith('.csv')) {
+      if (tableCsvSelectorMode === 'where') {
+        const col = tableCsvCol.trim() || '1';
+        const wCol = tableCsvWhereCol.trim();
+        const wVal = tableCsvWhereVal.trim();
+        if (!wVal) return null;
+        return wCol
+          ? `{{link:${cleanSource}#where=${wCol}:${wVal},col=${col}}}`
+          : `{{link:${cleanSource}#key=${wVal},col=${col}}}`;
+      }
+      return `{{link:${cleanSource}#row=${tableCsvRow.trim() || '1'},col=${tableCsvCol.trim() || '1'}}}`;
+    }
+    if (tableMdSelectorMode === 'yaml') {
+      const k = tableMdKey.trim();
+      if (!k) return null;
+      return `{{link:${cleanSource}#yaml:${k}}}`;
+    }
+    if (tableMdSelectorMode === 'heading') {
+      const h = tableMdHeading.trim();
+      if (!h) return null;
+      return `{{link:${cleanSource}#heading:${h}}}`;
+    }
+    const tIdx = Number(tableMdTableIndex.trim() || '1');
+    const tPrefix = tIdx > 1 ? `t=${tIdx},` : '';
+    return `{{link:${cleanSource}#table:${tPrefix}row=${tableMdTableRow.trim() || '1'},col=${tableMdTableCol.trim() || '1'}}}`;
+  };
+  const configuredLinkToken = tableLinkEnabled ? buildConfiguredLinkToken() : null;
+  const tableLiveLinkPreview = useMemo(() => {
+    if (!configuredLinkToken) return null;
+    const list = resolveAllLinkedCells(configuredLinkToken, files, { basePath: activePath });
+    return list[0] ?? null;
+  }, [configuredLinkToken, files, activePath, linkRefreshTick]);
   const bakeGate = useMemo(
-    () => evaluateBakeGate(fullDocumentText, entities),
-    [fullDocumentText, entities]
+    () => evaluateBakeGate(fullDocumentText, entities, { files, basePath: activePath }),
+    [fullDocumentText, entities, files, activePath, linkRefreshTick]
   );
   const activeMetrics = useMemo(() => computeDocumentMetrics(draft), [draft]);
   const docMetrics = useMemo(
@@ -679,10 +972,520 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
     }));
   };
 
+  const getCaretApproxCoords = (
+    el: HTMLTextAreaElement,
+    offset: number
+  ): { x: number; y: number } => {
+    const rect = el.getBoundingClientRect();
+    const before = el.value.slice(0, Math.max(0, offset));
+    const lines = before.split('\n');
+    const lineIdx = lines.length - 1;
+    const colIdx = lines[lineIdx].length;
+    const scaledLine = surface.lineHeight * ((surface.fontSizePx * surface.zoomPercent) / 100);
+    const charW = 0.56 * ((surface.fontSizePx * surface.zoomPercent) / 100);
+    const rawX = rect.left + 32 + Math.min(colIdx * charW, Math.max(40, rect.width - 120));
+    const rawY = rect.top + 28 + lineIdx * scaledLine - el.scrollTop + scaledLine;
+    const maxW = typeof window !== 'undefined' ? window.innerWidth : 1024;
+    const maxH = typeof window !== 'undefined' ? window.innerHeight : 768;
+    return {
+      x: Math.max(12, Math.min(rawX, maxW - 320)),
+      y: Math.max(12, Math.min(rawY, maxH - 220)),
+    };
+  };
+
+  const focusInputImmediate = (inputRef: React.RefObject<HTMLInputElement | null>) => {
+    if (inputRef.current) {
+      inputRef.current.focus();
+      inputRef.current.select();
+      return;
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      });
+    }
+  };
+
+  const openRngPopoverAt = (start: number, end: number, x: number, y: number) => {
+    setSelectionPopover(null);
+    setTokenPopover(null);
+    setPlusReplacePopover(null);
+    setRngInput('');
+    try {
+      flushSync(() => {
+        setRngPopover({ start, end, x, y });
+      });
+    } catch {
+      setRngPopover({ start, end, x, y });
+    }
+    focusInputImmediate(rngInputRef);
+  };
+
+  const openPlusReplacePopoverAt = (
+    name: string,
+    start: number,
+    end: number,
+    clientX: number,
+    clientY: number
+  ) => {
+    const maxW = typeof window !== 'undefined' ? window.innerWidth : 1024;
+    const maxH = typeof window !== 'undefined' ? window.innerHeight : 768;
+    const x = Math.max(12, Math.min(clientX, maxW - 335));
+    const y = Math.max(12, Math.min(clientY, maxH - 200));
+    setSelectionPopover(null);
+    setTokenPopover(null);
+    setRngPopover(null);
+    try {
+      flushSync(() => {
+        setPlusReplacePopover({
+          name,
+          start,
+          end,
+          value: '',
+          applyToVault: false,
+          x,
+          y,
+        });
+      });
+    } catch {
+      setPlusReplacePopover({
+        name,
+        start,
+        end,
+        value: '',
+        applyToVault: false,
+        x,
+        y,
+      });
+    }
+    focusInputImmediate(plusReplaceInputRef);
+  };
+
+  const openAliasIndexCard = (rawAlias: string) => {
+    const cleanAlias = rawAlias.replace(/^@+/, '').replace(/^\++/, '').trim();
+    if (!cleanAlias) return;
+    const existing = entities[cleanAlias.toLowerCase()];
+    const entityType: AliasEntityType = existing?.type ?? 'character';
+    const existingFields = { ...(existing?.fields ?? {}) };
+    if (entityType === 'character') {
+      if (!existingFields.role && existing?.role) existingFields.role = existing.role;
+      if (!existingFields.traits && existing?.traits?.length) {
+        existingFields.traits = existing.traits.join(', ');
+      }
+      if (!existingFields.notes && existing?.summary) existingFields.notes = existing.summary;
+    } else if (!existingFields.notes && existing?.summary) {
+      existingFields.notes = existing.summary;
+    }
+    const schemaKeys = new Set(ALIAS_TYPE_FIELD_SCHEMAS[entityType].map((f) => f.key));
+    const customEntries = Object.entries(existingFields)
+      .filter(([k]) => !schemaKeys.has(k))
+      .map(([key, value]) => ({ key, value }));
+
+    setTokenPopover(null);
+    setSelectionPopover(null);
+    setRngPopover(null);
+    setPlusReplacePopover(null);
+    setAliasCard({
+      alias: existing?.alias ?? cleanAlias,
+      type: entityType,
+      name: existing?.name ?? cleanAlias,
+      role: existing?.role ?? entityType,
+      traitsText: (existing?.traits ?? []).join(', '),
+      summary: existing?.summary ?? '',
+      fields: existingFields,
+      customEntries,
+      syncWorldBible: Boolean(existing?.worldBiblePath),
+      finalTerm: existing?.name && existing.name !== cleanAlias ? existing.name : '',
+      replaceScope: cleanScopeDir ? 'scope' : 'vault',
+    });
+  };
+
+  const getSyncedVaultFiles = (): PickedVaultFile[] =>
+    files.some((f) => normalizeVaultRelPath(f.relativePath) === normalizeVaultRelPath(activePath))
+      ? files.map((f) =>
+          normalizeVaultRelPath(f.relativePath) === normalizeVaultRelPath(activePath)
+            ? { ...f, content: fullDocumentText }
+            : f
+        )
+      : [
+          ...files,
+          {
+            name: activePath.split('/').pop() || activePath,
+            relativePath: activePath,
+            content: fullDocumentText,
+            lastModified: Date.now(),
+          },
+        ];
+
+  const handleSaveAliasCard = async () => {
+    if (!aliasCard) return;
+    const mergedFields: Record<string, string> = {};
+    for (const def of ALIAS_TYPE_FIELD_SCHEMAS[aliasCard.type]) {
+      const val = (aliasCard.fields[def.key] ?? '').trim();
+      if (val) mergedFields[def.key] = val;
+    }
+    for (const row of aliasCard.customEntries) {
+      const k = row.key.trim();
+      const v = row.value.trim();
+      if (k && v) mergedFields[k] = v;
+    }
+    const traitsRaw =
+      aliasCard.type === 'character'
+        ? aliasCard.fields.traits ?? aliasCard.traitsText
+        : aliasCard.traitsText;
+    const traits = traitsRaw
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const roleVal =
+      aliasCard.type === 'character'
+        ? (aliasCard.fields.role ?? aliasCard.role).trim() || 'character'
+        : aliasCard.type;
+    const summaryVal =
+      (aliasCard.fields.notes ?? aliasCard.summary).trim();
+
+    const entityRecord: ScrollEntity = {
+      alias: aliasCard.alias,
+      name: aliasCard.name.trim() || aliasCard.alias,
+      type: aliasCard.type,
+      role: roleVal,
+      summary: summaryVal,
+      traits,
+      fields: mergedFields,
+    };
+
+    const entFile = resolveScopedEntitiesFile(files, cleanScopeDir);
+    const synced = getSyncedVaultFiles();
+    const res = await saveAliasIndexCardAtomic(synced, entities, entityRecord, {
+      entitiesPath: entFile?.relativePath || 'entities.yaml',
+      syncWorldBible: aliasCard.syncWorldBible,
+    });
+    setEntities(res.nextEntities);
+    onFilesChange(res.nextFiles);
+    setStatusMsg(
+      `✨ Saved @${entityRecord.alias} Index Card to ${res.entitiesPath}${
+        res.worldBiblePath ? ` & ${res.worldBiblePath}` : ''
+      }${res.bakPaths.length > 0 ? ` (${res.bakPaths.length} .bak)` : ''}`
+    );
+  };
+
+  const handleResolveAliasGlobally = async () => {
+    if (!aliasCard) return;
+    const finalText = (aliasCard.finalTerm || aliasCard.name).trim();
+    if (!finalText) {
+      setStatusMsg('⏳ Enter a Final Term before replacing @alias.');
+      return;
+    }
+    const synced = getSyncedVaultFiles();
+    const res = await resolveAliasGloballyAtomic(synced, aliasCard.alias, finalText, {
+      scope: aliasCard.replaceScope,
+      activePath,
+      scopeDir: cleanScopeDir || null,
+    });
+    if (res.totalReplacements === 0) {
+      setStatusMsg(`⏳ No matching @${aliasCard.alias} occurrences found in selected scope.`);
+      return;
+    }
+    onFilesChange(res.nextFiles);
+    const updatedActive = res.nextFiles.find(
+      (f) =>
+        normalizeVaultRelPath(f.relativePath).toLowerCase() ===
+        normalizeVaultRelPath(activePath).toLowerCase()
+    );
+    if (updatedActive) {
+      const nextTabs = parseDocTabs(updatedActive.content);
+      setDocTabs(nextTabs);
+      if (!nextTabs.some((t) => t.id === activeTabId)) setActiveTabId(nextTabs[0].id);
+    }
+    setStatusMsg(
+      `✨ Replaced @${aliasCard.alias} → "${finalText}" (${res.totalReplacements} hit(s), ${res.bakPaths.length} .bak snapshot(s))`
+    );
+    setAliasCard(null);
+  };
+
+  const handleJumpToBacklink = (occ: AliasUsageOccurrence) => {
+    const targetFile = files.find(
+      (f) =>
+        normalizeVaultRelPath(f.relativePath).toLowerCase() ===
+        normalizeVaultRelPath(occ.filePath).toLowerCase()
+    );
+    if (targetFile) {
+      const nextTabs = parseDocTabs(targetFile.content || '');
+      setActivePath(targetFile.relativePath);
+      setDocTabs(nextTabs);
+      setActiveTabId(nextTabs[0].id);
+    }
+    setAliasCard(null);
+    restoreCursor(occ.startOffset, occ.endOffset);
+    setStatusMsg(`🔗 Jumped to ${occ.filePath}:${occ.lineNumber}`);
+  };
+
+  const handlePromotePlusToAlias = async (plusName: string, openCard = true) => {
+    const clean = plusName.replace(/^\++/, '').trim();
+    if (!clean) return;
+    const synced = getSyncedVaultFiles();
+    const renamed = await replacePlusScopedAtomic(synced, clean, `@${clean}`, {
+      scope: 'vault',
+      activePath,
+    });
+    const entityRecord: ScrollEntity = {
+      alias: clean,
+      name: clean,
+      type: 'character',
+      role: 'character',
+      summary: '',
+      traits: [],
+    };
+    const entFile = resolveScopedEntitiesFile(renamed.nextFiles, cleanScopeDir);
+    const saved = await saveAliasIndexCardAtomic(renamed.nextFiles, entities, entityRecord, {
+      entitiesPath: entFile?.relativePath || 'entities.yaml',
+      syncWorldBible: false,
+    });
+    setEntities(saved.nextEntities);
+    onFilesChange(saved.nextFiles);
+    const updatedActive = saved.nextFiles.find(
+      (f) =>
+        normalizeVaultRelPath(f.relativePath).toLowerCase() ===
+        normalizeVaultRelPath(activePath).toLowerCase()
+    );
+    if (updatedActive) {
+      const nextTabs = parseDocTabs(updatedActive.content);
+      setDocTabs(nextTabs);
+      if (!nextTabs.some((t) => t.id === activeTabId)) setActiveTabId(nextTabs[0].id);
+    }
+    setPlusReplacePopover(null);
+    setTokenPopover(null);
+    setStatusMsg(
+      `✨ Promoted +${clean} → @${clean} (${renamed.totalReplacements} hit(s), ${
+        renamed.bakPaths.length + saved.bakPaths.length
+      } .bak)`
+    );
+    if (openCard) {
+      setAliasCard({
+        alias: clean,
+        type: 'character',
+        name: clean,
+        role: 'character',
+        traitsText: '',
+        summary: '',
+        fields: { role: 'character' },
+        customEntries: [],
+        syncWorldBible: false,
+        finalTerm: '',
+        replaceScope: cleanScopeDir ? 'scope' : 'vault',
+      });
+    }
+  };
+
+  const handleConfirmPlusReplace = async () => {
+    if (!plusReplacePopover) return;
+    const rep = plusReplacePopover.value.trim();
+    if (!rep) {
+      setStatusMsg('⏳ Enter a replacement term first.');
+      return;
+    }
+    const scope = plusReplacePopover.applyToVault ? 'vault' : 'current';
+    const synced = getSyncedVaultFiles();
+    const res = await replacePlusScopedAtomic(synced, plusReplacePopover.name, rep, {
+      scope,
+      activePath,
+    });
+    onFilesChange(res.nextFiles);
+    const updatedActive = res.nextFiles.find(
+      (f) =>
+        normalizeVaultRelPath(f.relativePath).toLowerCase() ===
+        normalizeVaultRelPath(activePath).toLowerCase()
+    );
+    if (updatedActive) {
+      const nextTabs = parseDocTabs(updatedActive.content);
+      setDocTabs(nextTabs);
+      if (!nextTabs.some((t) => t.id === activeTabId)) setActiveTabId(nextTabs[0].id);
+    }
+    setStatusMsg(
+      `✨ Replaced +${plusReplacePopover.name} → "${rep}" in ${
+        scope === 'vault' ? 'whole vault' : 'current doc'
+      } (${res.totalReplacements} hit(s), ${res.bakPaths.length} .bak)`
+    );
+    setPlusReplacePopover(null);
+  };
+
+  const handleConfirmRngPopover = (rawOverride?: string) => {
+    if (!rngPopover) return;
+    const inputVal = rawOverride !== undefined ? rawOverride : rngInput;
+    const res = replaceBareRngRange(draft, { start: rngPopover.start, end: rngPopover.end }, inputVal);
+    if (!res.ok || !res.token) {
+      setStatusMsg('⏳ Enter a pool or prompt label for $rng:<label>$.');
+      return;
+    }
+    setDraft(res.nextText);
+    setRngPopover(null);
+    setRngInput('');
+    restoreCursor(res.caretOffset);
+    setStatusMsg(`✨ Inserted ${res.token}`);
+  };
+
+  const handleRollRngNow = () => {
+    if (!rngPopover) return;
+    const roll = rollRngPoolValue(rngInput, vaultRngPools);
+    if (!roll.matchedPool) return;
+    const next = `${draft.slice(0, rngPopover.start)}${roll.value}${draft.slice(rngPopover.end)}`;
+    setDraft(next);
+    setRngPopover(null);
+    setRngInput('');
+    restoreCursor(rngPopover.start + roll.value.length);
+    setStatusMsg(`🎲 Rolled ${roll.poolKey} → "${roll.value}"`);
+  };
+
+  const handleCancelRngPopover = () => {
+    if (!rngPopover) return;
+    const endPos = rngPopover.end;
+    setRngPopover(null);
+    setRngInput('');
+    restoreCursor(endPos);
+  };
+
+  const handleSelectionFormat = (action: SelectionFormatAction) => {
+    if (!selectionPopover) return;
+    const res = applySelectionFormatAction(
+      draft,
+      selectionPopover.start,
+      selectionPopover.end,
+      action
+    );
+    if (!res.ok) {
+      setStatusMsg(`⏳ ${res.warning || 'Selection formatting skipped.'}`);
+      return;
+    }
+    setDraft(res.nextText);
+    setSelectionPopover(null);
+    restoreCursor(res.nextSelectionStart, res.nextSelectionEnd);
+  };
+
+  const handleSaveStylesToVault = async (nextPresetsOverride?: WritrStylePreset[]) => {
+    const targetList = nextPresetsOverride ?? stylePresets;
+    const res = await saveStylePresetsAtomic(files, targetList, {
+      stylesPath,
+      hasVaultMounted: files.length > 0,
+    });
+    if (res.savedVault) {
+      onFilesChange(res.nextFiles);
+    }
+    setStylesDirty(false);
+    setStatusMsg(
+      res.savedVault
+        ? `✨ Saved ${targetList.length} style(s) to ${res.stylesPath}${res.bakPath ? ' (.bak saved)' : ''}`
+        : `✨ Saved ${targetList.length} style(s) locally (mount a vault to persist ${res.stylesPath})`
+    );
+  };
+
+  const handleInsertTableBlock = (blockText: string, label: string) => {
+    const el = editorRef.current;
+    const start = el?.selectionStart ?? draft.length;
+    const end = el?.selectionEnd ?? start;
+    const inserted = insertBlockAtCursor(draft, start, end, blockText);
+    setDraft(inserted.nextText);
+    setIsTableModalOpen(false);
+    restoreCursor(inserted.caretOffset);
+    setStatusMsg(`✨ Inserted ${label}`);
+  };
+
+  const handleInsertStandardTable = () => {
+    const mdTable = generateMarkdownTable({
+      rows: tableRows,
+      cols: tableCols,
+      includeHeader: tableIncludeHeader,
+      align: tableAlign,
+    });
+    handleInsertTableBlock(mdTable, `${tableRows}×${tableCols} Markdown table`);
+  };
+
+  const handleInsertLinkedCellAction = () => {
+    const tok = buildConfiguredLinkToken();
+    if (!tok) {
+      setStatusMsg('⏳ Choose a source file and valid selector before inserting a linked cell.');
+      return;
+    }
+    const el = editorRef.current;
+    const start = el?.selectionStart ?? draft.length;
+    const end = el?.selectionEnd ?? start;
+    const next = `${draft.slice(0, start)}${tok}${draft.slice(end)}`;
+    setDraft(next);
+    setIsTableModalOpen(false);
+    restoreCursor(start + tok.length);
+    setStatusMsg(`🔗 Inserted linked cell ${tok}`);
+  };
+
+  const handleInsertLinkedTableAction = () => {
+    const cleanSource = normalizeVaultRelPath(tableLinkSourcePath);
+    const sourceFile = files.find(
+      (f) => normalizeVaultRelPath(f.relativePath).toLowerCase() === cleanSource.toLowerCase()
+    );
+    if (!sourceFile) {
+      setStatusMsg(`⏳ Source file not found: "${cleanSource}"`);
+      return;
+    }
+    const mode = cleanSource.toLowerCase().endsWith('.csv') ? 'csv' : tableLinkTableKind;
+    const mdTable = buildLinkedTableMarkdown({
+      sourcePath: cleanSource,
+      sourceFile,
+      mode,
+      maxRows: Math.max(1, tableRows),
+      align: tableAlign,
+    });
+    if (!mdTable) {
+      setStatusMsg(`⏳ No ${mode} rows/keys found in "${cleanSource}".`);
+      return;
+    }
+    handleInsertTableBlock(mdTable, `linked ${mode} table from ${cleanSource}`);
+  };
+
+  const handleRefreshLinks = () => {
+    setLinkRefreshTick((t) => t + 1);
+    const list = resolveAllLinkedCells(draft, files, { basePath: activePath });
+    const okCount = list.filter((l) => l.ok).length;
+    const errCount = list.length - okCount;
+    setStatusMsg(
+      list.length === 0
+        ? '🔗 No linked cells in current tab.'
+        : `🔗 Refreshed ${list.length} linked cell(s): ${okCount} resolved${
+            errCount > 0 ? `, ${errCount} missing/error` : ''
+          }.`
+    );
+  };
+
+  const handleEditorChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const nextVal = e.target.value;
+    const cursorPos = e.target.selectionStart ?? nextVal.length;
+    const grew = nextVal.length >= draft.length;
+    setDraft(nextVal);
+    setSelectionPopover(null);
+    if (grew) {
+      const bare = detectBareRngAtCursor(nextVal, cursorPos);
+      if (bare) {
+        const coords = getCaretApproxCoords(e.target, cursorPos);
+        openRngPopoverAt(bare.start, bare.end, coords.x, coords.y);
+      }
+    }
+  };
+
   const handleRunSlashCommand = (
     cmdLine: string,
     replaceLineRange?: { start: number; end: number }
   ) => {
+    const trimmedCmd = cmdLine.trim();
+    if (/^\/rng$/i.test(trimmedCmd)) {
+      const el = editorRef.current;
+      const start = replaceLineRange ? replaceLineRange.start : el?.selectionStart ?? draft.length;
+      const end = replaceLineRange ? replaceLineRange.end : el?.selectionEnd ?? start;
+      const next = `${draft.slice(0, start)}$rng$${draft.slice(end)}`;
+      setDraft(next);
+      const coords = el ? getCaretApproxCoords(el, start + 5) : { x: 80, y: 120 };
+      openRngPopoverAt(start, start + 5, coords.x, coords.y);
+      setStatusMsg('🐾 Enter a pool or prompt label for $rng:<label>$.');
+      return;
+    }
+
     try {
       const outcome = executeSlashCommand(cmdLine, { markdown: draft, entities, files });
       if (outcome.action === 'toggle_focus') {
@@ -724,13 +1527,47 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
     const maxW = typeof window !== 'undefined' ? window.innerWidth : 1024;
     const maxH = typeof window !== 'undefined' ? window.innerHeight : 768;
     const x = Math.max(12, Math.min(clientX, maxW - 260));
-    const y = Math.max(12, Math.min(clientY, maxH - 230));
+    const y = Math.max(12, Math.min(clientY, maxH - 250));
+    setSelectionPopover(null);
+    setPlusReplacePopover(null);
     setTokenPopover({ token, clickOffset, x, y });
+  };
+
+  const maybeOpenSelectionPopover = (
+    el: HTMLTextAreaElement,
+    clientX?: number,
+    clientY?: number
+  ) => {
+    if (tokenPopover || rngPopover || plusReplacePopover) return;
+    const selStart = el.selectionStart ?? 0;
+    const selEnd = el.selectionEnd ?? selStart;
+    if (selEnd <= selStart) {
+      setSelectionPopover(null);
+      return;
+    }
+    const lastTok = lastTokenClickRangeRef.current;
+    if (lastTok && lastTok.start === selStart && lastTok.end === selEnd) {
+      return;
+    }
+    const coords =
+      clientX !== undefined && clientY !== undefined
+        ? { x: clientX, y: clientY }
+        : getCaretApproxCoords(el, selStart);
+    const maxW = typeof window !== 'undefined' ? window.innerWidth : 1024;
+    const maxH = typeof window !== 'undefined' ? window.innerHeight : 768;
+    setSelectionPopover({
+      start: selStart,
+      end: selEnd,
+      x: Math.max(12, Math.min(coords.x, maxW - 350)),
+      y: Math.max(12, Math.min(coords.y + 8, maxH - 220)),
+      inFrontmatter: selectionOverlapsYamlFrontmatter(draft, selStart, selEnd),
+    });
   };
 
   const handleEditorPointerDown = (e: React.PointerEvent<HTMLTextAreaElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     clearLongPressTimer();
+    lastTokenClickRangeRef.current = null;
     const downX = e.clientX;
     const downY = e.clientY;
     pointerDownRef.current = {
@@ -752,6 +1589,7 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
       info.longPressFired = true;
       el.focus();
       el.setSelectionRange(hit.start, hit.end);
+      lastTokenClickRangeRef.current = { start: hit.start, end: hit.end };
       openTokenPopoverAt(hit, offset, downX, downY);
     }, LONG_PRESS_MS);
   };
@@ -768,11 +1606,16 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
     }
   };
 
-  const handleEditorPointerEnd = () => {
+  const handleEditorPointerEnd = (e: React.PointerEvent<HTMLTextAreaElement>) => {
     clearLongPressTimer();
+    const info = pointerDownRef.current;
+    const el = editorRef.current;
+    if (info && info.moved && !info.longPressFired && el) {
+      maybeOpenSelectionPopover(el, e.clientX, e.clientY);
+    }
   };
 
-  const handleEditorClick = () => {
+  const handleEditorClick = (e: React.MouseEvent<HTMLTextAreaElement>) => {
     clearLongPressTimer();
     const info = pointerDownRef.current;
     if (info?.longPressFired) {
@@ -788,14 +1631,27 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
     const selEnd = el.selectionEnd ?? selStart;
     if (selStart !== selEnd) {
       setTokenPopover(null);
+      maybeOpenSelectionPopover(el, e.clientX, e.clientY);
       return;
     }
     const hit = findScrollScriptTokenAtOffset(draft, selStart, entities, parsed);
     if (!hit) {
       setTokenPopover(null);
+      setSelectionPopover(null);
+      lastTokenClickRangeRef.current = null;
       return;
     }
     setTokenPopover(null);
+    setSelectionPopover(null);
+    if (hit.kind === 'alias') {
+      openAliasIndexCard(hit.label);
+      return;
+    }
+    if (hit.kind === 'plus') {
+      openPlusReplacePopoverAt(hit.label, hit.start, hit.end, e.clientX, e.clientY);
+      return;
+    }
+    lastTokenClickRangeRef.current = { start: hit.start, end: hit.end };
     el.focus();
     el.setSelectionRange(hit.start, hit.end);
   };
@@ -813,6 +1669,7 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
     if (hit) {
       el.focus();
       el.setSelectionRange(hit.start, hit.end);
+      lastTokenClickRangeRef.current = { start: hit.start, end: hit.end };
       openTokenPopoverAt(hit, offset, e.clientX, e.clientY);
     }
   };
@@ -843,19 +1700,21 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
     }
   };
 
+  const handleEditorKeyUp = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Escape') return;
+    const el = e.currentTarget;
+    if (el.selectionEnd > el.selectionStart) {
+      if (e.shiftKey || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'a') {
+        maybeOpenSelectionPopover(el);
+      }
+    } else if (selectionPopover) {
+      setSelectionPopover(null);
+    }
+  };
+
   const handleGlobalRename = () => {
     if (!renameTarget || !renameValue.trim()) return;
-    const syncedFiles = files.some((f) => f.relativePath === activePath)
-      ? files.map((f) => (f.relativePath === activePath ? { ...f, content: fullDocumentText } : f))
-      : [
-          ...files,
-          {
-            name: activePath.split('/').pop() || activePath,
-            relativePath: activePath,
-            content: fullDocumentText,
-            lastModified: Date.now(),
-          },
-        ];
+    const syncedFiles = getSyncedVaultFiles();
     const rename = renamePlusTokenAcrossFiles(syncedFiles, renameTarget, renameValue.trim());
     if (rename.updates.length === 0) {
       setRenameTarget(null);
@@ -879,10 +1738,18 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
       strict,
       rollRng: true,
       targetFormat: bakeFormat,
+      files,
+      basePath: activePath,
+      stripStyleMarkers: stripStyleMarkersOnBake,
     });
     setBakeResult(res);
     if (!res.ok) {
-      setStatusMsg(`⏳ Bake blocked — ${res.report.blockingCount} unresolved token(s) flagged.`);
+      const missingCount = res.report.issues.filter((i) => i.kind === 'missing_link').length;
+      setStatusMsg(
+        missingCount > 0
+          ? `⏳ Bake blocked — ${missingCount} missing/invalid linked source(s).`
+          : `⏳ Bake blocked — ${res.report.blockingCount} unresolved token(s) flagged.`
+      );
       return;
     }
     const base = activePath.replace(/\.md$/i, '');
@@ -949,6 +1816,164 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
     fontSize: `${scaledFontSize}px`,
     lineHeight: surface.lineHeight,
     padding: `${padY}px ${padX}px`,
+  };
+
+  const renderInlineLinks = (
+    text: string,
+    forPrint: boolean,
+    keyPrefix: string
+  ): React.ReactNode => {
+    const resolved = resolveAllLinkedCells(text, files, { basePath: activePath });
+    if (resolved.length === 0) return text;
+    const nodes: React.ReactNode[] = [];
+    let cursor = 0;
+    resolved.forEach((item, idx) => {
+      if (item.token.startOffset > cursor) {
+        nodes.push(
+          <React.Fragment key={`${keyPrefix}-t-${idx}`}>
+            {text.slice(cursor, item.token.startOffset)}
+          </React.Fragment>
+        );
+      }
+      if (item.ok) {
+        nodes.push(
+          <span
+            key={`${keyPrefix}-l-${idx}`}
+            className="writr-linked-pill"
+            title={forPrint ? undefined : `Linked: ${item.sourcePath}#${item.token.selector}`}
+          >
+            {forPrint ? item.value : `🔗 ${item.value}`}
+          </span>
+        );
+      } else {
+        nodes.push(
+          <span
+            key={`${keyPrefix}-e-${idx}`}
+            className="writr-linked-pill-error"
+            title={item.error}
+          >
+            {`⚠ ${item.error || item.token.raw}`}
+          </span>
+        );
+      }
+      cursor = item.token.endOffset;
+    });
+    if (cursor < text.length) {
+      nodes.push(
+        <React.Fragment key={`${keyPrefix}-end`}>{text.slice(cursor)}</React.Fragment>
+      );
+    }
+    return nodes;
+  };
+
+  const renderRichBlockContent = (
+    rawText: string,
+    forPrint: boolean,
+    keyPrefix: string
+  ): React.ReactNode => {
+    const lines = rawText.split(/\r?\n/);
+    const out: React.ReactNode[] = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const nextLine = i + 1 < lines.length ? lines[i + 1] : '';
+      const isSep =
+        nextLine.includes('|') &&
+        nextLine
+          .trim()
+          .replace(/^\|/, '')
+          .replace(/\|$/, '')
+          .split('|')
+          .every((c) => /^:?-{3,}:?$/.test(c.trim()));
+
+      if (line.trim().includes('|') && isSep) {
+        const tableLines = [line, nextLine];
+        let j = i + 2;
+        while (j < lines.length && lines[j].trim().includes('|') && !/^```/.test(lines[j].trim())) {
+          tableLines.push(lines[j]);
+          j += 1;
+        }
+        const parsedTable = parseMarkdownTables(tableLines.join('\n'))[0];
+        if (parsedTable) {
+          out.push(
+            <table key={`${keyPrefix}-tbl-${i}`} className="writr-preview-table">
+              <thead>
+                <tr>
+                  {parsedTable.headers.map((h, hIdx) => (
+                    <th key={hIdx}>
+                      {renderInlineLinks(h, forPrint, `${keyPrefix}-th-${i}-${hIdx}`)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {parsedTable.rows.map((r, rIdx) => (
+                  <tr key={rIdx}>
+                    {r.map((cell, cIdx) => (
+                      <td key={cIdx}>
+                        {renderInlineLinks(cell, forPrint, `${keyPrefix}-td-${i}-${rIdx}-${cIdx}`)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          );
+          i = j;
+          continue;
+        }
+      }
+
+      out.push(
+        <React.Fragment key={`${keyPrefix}-ln-${i}`}>
+          {renderInlineLinks(line, forPrint, `${keyPrefix}-l-${i}`)}
+          {i < lines.length - 1 ? '\n' : null}
+        </React.Fragment>
+      );
+      i += 1;
+    }
+    return out;
+  };
+
+  const renderRichMarkdownPreview = (
+    sourceText: string,
+    forPrint: boolean
+  ): React.ReactNode => {
+    const blocks = parseStyledPreviewBlocks(sourceText, stylePresets);
+    return blocks.map((seg, idx) => {
+      if (seg.kind === 'plain') {
+        return (
+          <React.Fragment key={`seg-${idx}`}>
+            {renderRichBlockContent(seg.text, forPrint, `p-${idx}`)}
+          </React.Fragment>
+        );
+      }
+      const css = seg.preset
+        ? (resolveStylePresetCss(seg.preset, surface.customFontFamily) as React.CSSProperties)
+        : undefined;
+      if (seg.isBlock) {
+        return (
+          <div
+            key={`seg-${idx}`}
+            className="writr-styled-block"
+            data-style-id={seg.presetId}
+            style={css}
+          >
+            {renderRichBlockContent(seg.text, forPrint, `sb-${idx}`)}
+          </div>
+        );
+      }
+      return (
+        <span
+          key={`seg-${idx}`}
+          className="writr-styled-inline"
+          data-style-id={seg.presetId}
+          style={css}
+        >
+          {renderInlineLinks(seg.text, forPrint, `si-${idx}`)}
+        </span>
+      );
+    });
   };
 
   return (
@@ -1332,6 +2357,56 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
                   {btn.label}
                 </button>
               ))}
+              <button
+                type="button"
+                data-testid="writr-styles-btn"
+                title="Open Style Manager (saved font, size, spacing & indent presets)"
+                onClick={() => {
+                  setSelectionPopover(null);
+                  setIsStyleManagerOpen(true);
+                }}
+                className="ml-1 rounded-none border border-black bg-[#FFFBEB] px-1.5 py-0.5 text-[10px] font-bold text-black hover:bg-[#E6E6FA]"
+              >
+                Styles
+              </button>
+              <button
+                type="button"
+                data-testid="writr-insert-table-btn"
+                title="Insert Markdown pipe table or linked .csv/.md cell"
+                onClick={() => {
+                  setSelectionPopover(null);
+                  if (!tableLinkSourcePath && linkSourceCandidates.length > 0) {
+                    setTableLinkSourcePath(linkSourceCandidates[0].relativePath);
+                  }
+                  setIsTableModalOpen(true);
+                }}
+                className="rounded-none border border-black bg-[#E6E6FA] px-1.5 py-0.5 text-[10px] font-bold text-black hover:bg-[#FFFBEB]"
+              >
+                Insert Table
+              </button>
+              <button
+                type="button"
+                data-testid="writr-refresh-links-btn"
+                title="Refresh live .csv / .md linked cell values"
+                onClick={handleRefreshLinks}
+                className="rounded-none border border-black bg-[#2E1A47] px-1.5 py-0.5 text-[10px] font-bold text-[#FFFBEB] hover:bg-[#432668]"
+              >
+                Refresh Links{linkedCells.length > 0 ? ` (${linkedCells.length})` : ''}
+              </button>
+              <button
+                type="button"
+                data-testid="writr-preview-toggle"
+                aria-pressed={showStyledPreview}
+                title="Toggle live Styled & Linked Preview"
+                onClick={() => setShowStyledPreview((v) => !v)}
+                className={`rounded-none border border-black px-1.5 py-0.5 text-[10px] font-bold ${
+                  showStyledPreview
+                    ? 'bg-[#FFFBEB] text-black'
+                    : 'bg-[#2E1A47] text-[#FFFBEB] hover:bg-[#432668]'
+                }`}
+              >
+                Preview
+              </button>
             </div>
             <div className="flex items-center gap-1" aria-label="View zoom controls">
               <span>Zoom</span>
@@ -1634,9 +2709,10 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
                 ref={editorRef}
                 aria-label="writr ScrollScript Markdown Editor"
                 value={draft}
-                onChange={(e) => setDraft(e.target.value)}
+                onChange={handleEditorChange}
                 onScroll={syncBackdropScroll}
                 onKeyDown={handleEditorKeyDown}
+                onKeyUp={handleEditorKeyUp}
                 onPointerDown={handleEditorPointerDown}
                 onPointerMove={handleEditorPointerMove}
                 onPointerUp={handleEditorPointerEnd}
@@ -1650,6 +2726,40 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
               />
             </div>
 
+            {/* Live Styled & Linked Cells Preview */}
+            {!focusBox && (showStyledPreview || docHasStyleOrLinks) && (
+              <section
+                data-testid="writr-preview-panel"
+                aria-label="Styled and linked cells preview"
+                className="writr-preview-panel writr-no-print"
+              >
+                <div className="mb-2 flex items-center justify-between border-b border-black/25 pb-1 font-mono text-[10px]">
+                  <span className="font-bold uppercase">
+                    Live Styled &amp; Linked Preview ({linkedCells.length} link
+                    {linkedCells.length === 1 ? '' : 's'})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleRefreshLinks}
+                    className="border border-black bg-[#2E1A47] px-1.5 py-0.5 font-bold text-[#FFFBEB]"
+                  >
+                    Refresh
+                  </button>
+                </div>
+                <div
+                  style={{
+                    fontFamily: surfaceFont,
+                    fontSize: `${surface.fontSizePx}px`,
+                    lineHeight: surface.lineHeight,
+                    whiteSpace: 'pre-wrap',
+                    overflowWrap: 'break-word',
+                  }}
+                >
+                  {renderRichMarkdownPreview(draft, false)}
+                </div>
+              </section>
+            )}
+
             {/* Clean full-length prose container rendered solely during @media print */}
             <div
               className="writr-print-prose"
@@ -1660,7 +2770,7 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
                 lineHeight: surface.lineHeight,
               }}
             >
-              {stripDocTabMarkers(fullDocumentText)}
+              {renderRichMarkdownPreview(fullDocumentText, true)}
             </div>
           </div>
         </div>
@@ -1722,24 +2832,28 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
               )}
             </div>
 
-            {/* @alias Peek */}
+            {/* @alias Peek & Index Card */}
             <div className="border-t border-black pt-2 space-y-1">
               <div className="font-bold text-[#FFFBEB]">@Aliases ({parsed.aliases.length})</div>
               <div className="flex flex-wrap gap-1">
                 {parsed.aliases.map((al) => (
-                  <span
+                  <button
                     key={`${al.alias}-${al.startOffset}`}
+                    type="button"
                     onMouseEnter={() => setHoveredEntity(al.entity)}
                     onMouseLeave={() => setHoveredEntity(null)}
-                    className={`cursor-help border border-black px-1.5 py-0.5 text-[10px] font-bold ${
+                    onClick={() => openAliasIndexCard(al.alias)}
+                    className={`cursor-pointer border border-black px-1.5 py-0.5 text-[10px] font-bold ${
                       al.resolved ? 'bg-[#E6E6FA] text-black' : 'bg-amber-900 text-[#FFFBEB]'
                     }`}
                     title={
-                      al.entity ? `${al.entity.name} — ${al.entity.summary}` : 'Unresolved alias'
+                      al.entity
+                        ? `${al.entity.name} — ${al.entity.summary} (click for Index Card)`
+                        : 'Unresolved alias (click to open Index Card)'
                     }
                   >
                     @{al.alias}
-                  </span>
+                  </button>
                 ))}
               </div>
               {hoveredEntity && (
@@ -1748,6 +2862,39 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
                     @{hoveredEntity.alias} — {hoveredEntity.name}
                   </div>
                   <div>{hoveredEntity.summary || hoveredEntity.role}</div>
+                </div>
+              )}
+            </div>
+
+            {/* Linked Cells (.csv / .md) */}
+            <div className="border-t border-black pt-2 space-y-1">
+              <div className="flex items-center justify-between font-bold text-[#FFFBEB]">
+                <span>🔗 Linked Cells ({linkedCells.length})</span>
+                <button
+                  type="button"
+                  onClick={handleRefreshLinks}
+                  className="border border-black bg-[#2E1A47] px-1 text-[9px] text-[#FFFBEB]"
+                >
+                  Refresh
+                </button>
+              </div>
+              {linkedCells.length === 0 ? (
+                <div className="text-[10px] text-[#E6E6FA]/70">No linked cells in draft.</div>
+              ) : (
+                <div className="space-y-1">
+                  {linkedCells.slice(0, 6).map((lk, idx) => (
+                    <div
+                      key={`${lk.token.raw}-${idx}`}
+                      className={`border border-black p-1 text-[10px] ${
+                        lk.ok ? 'bg-[#133c4c] text-[#a5f3fc]' : 'bg-[#4c1d24] text-[#fecaca]'
+                      }`}
+                    >
+                      <div className="truncate font-bold">{lk.sourcePath}</div>
+                      <div className="truncate">
+                        {lk.ok ? `= ${lk.value}` : lk.error}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -1871,20 +3018,30 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
                 Close
               </button>
             </div>
-            <div className="flex items-center gap-2">
-              <span>Format:</span>
-              {(['md', 'docx', 'epub', 'pdf'] as const).map((fmt) => (
-                <button
-                  key={fmt}
-                  type="button"
-                  onClick={() => setBakeFormat(fmt)}
-                  className={`rounded-none border border-black px-2 py-0.5 font-bold ${
-                    bakeFormat === fmt ? 'bg-[#FFFBEB] text-black' : 'bg-[#2E1A47]'
-                  }`}
-                >
-                  .{fmt}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <span>Format:</span>
+                {(['md', 'docx', 'epub', 'pdf'] as const).map((fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => setBakeFormat(fmt)}
+                    className={`rounded-none border border-black px-2 py-0.5 font-bold ${
+                      bakeFormat === fmt ? 'bg-[#FFFBEB] text-black' : 'bg-[#2E1A47]'
+                    }`}
+                  >
+                    .{fmt}
+                  </button>
+                ))}
+              </div>
+              <label className="inline-flex items-center gap-1.5 text-[10px]">
+                <input
+                  type="checkbox"
+                  checked={stripStyleMarkersOnBake}
+                  onChange={(e) => setStripStyleMarkersOnBake(e.target.checked)}
+                />
+                <span>Strip style markers on export</span>
+              </label>
             </div>
             <div className="max-h-48 overflow-y-auto border border-black bg-[#2E1A47] p-2 space-y-1 text-[11px]">
               {bakeGate.ready ? (
@@ -1927,13 +3084,15 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
                   >
                     Open Candle Room →
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleBake(false)}
-                    className="rounded-none border border-black bg-[#2E1A47] px-3 py-1 text-[#FFFBEB]"
-                  >
-                    Bake &amp; Strip Notes Anyway
-                  </button>
+                  {!bakeGate.issues.some((i) => i.kind === 'missing_link') && (
+                    <button
+                      type="button"
+                      onClick={() => void handleBake(false)}
+                      className="rounded-none border border-black bg-[#2E1A47] px-3 py-1 text-[#FFFBEB]"
+                    >
+                      Bake &amp; Strip Notes Anyway
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -2017,7 +3176,29 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
             Open in Candle Room
           </button>
 
-          {tokenPopover.token.kind !== 'alias' && (
+          {tokenPopover.token.kind === 'alias' && (
+            <button
+              type="button"
+              role="menuitem"
+              className="writr-token-popover-btn"
+              onClick={() => openAliasIndexCard(tokenPopover.token.label)}
+            >
+              Open Index Card
+            </button>
+          )}
+
+          {tokenPopover.token.kind === 'plus' && (
+            <button
+              type="button"
+              role="menuitem"
+              className="writr-token-popover-btn"
+              onClick={() => void handlePromotePlusToAlias(tokenPopover.token.label, true)}
+            >
+              Promote +{tokenPopover.token.label} → @alias
+            </button>
+          )}
+
+          {tokenPopover.token.kind !== 'alias' && tokenPopover.token.kind !== 'plus' && (
             <button
               type="button"
               role="menuitem"
@@ -2106,6 +3287,1328 @@ export const WritrWorkspace: React.FC<WritrWorkspaceProps> = ({
           </button>
         </div>
       )}
+
+      {/* Selection Formatting Popover (saved styles + quick toggles, frontmatter-guarded) */}
+      {selectionPopover && (
+        <div
+          ref={selectionPopoverRef}
+          data-testid="writr-selection-popover"
+          role="toolbar"
+          aria-label="Selection formatting menu"
+          className="writr-selection-popover writr-no-print"
+          style={{ left: selectionPopover.x, top: selectionPopover.y }}
+        >
+          {selectionPopover.inFrontmatter ? (
+            <div className="space-y-1">
+              <div className="border border-amber-400 bg-amber-950/70 p-1.5 text-[10px] text-amber-100">
+                ⚠ Selection overlaps YAML frontmatter (<code>--- ... ---</code>). Wrapping skipped to keep YAML valid.
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectionPopover(null)}
+                className="writr-selection-popover-btn w-full"
+              >
+                Dismiss
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap gap-1">
+                {(
+                  [
+                    ['bold', 'B'],
+                    ['italic', 'I'],
+                    ['h2', 'H2'],
+                    ['quote', '❝'],
+                    ['link', '🔗 Link'],
+                    ['note', '{[Note]}'],
+                  ] as const
+                ).map(([act, label]) => (
+                  <button
+                    key={act}
+                    type="button"
+                    className="writr-selection-popover-btn"
+                    onClick={() => handleSelectionFormat(act)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="border-t border-black pt-1">
+                <div className="mb-1 flex items-center justify-between text-[9px] uppercase text-[#E6E6FA]/80">
+                  <span>Apply Style</span>
+                  <button
+                    type="button"
+                    className="underline text-[#FFFBEB]"
+                    onClick={() => {
+                      setSelectionPopover(null);
+                      setIsStyleManagerOpen(true);
+                    }}
+                  >
+                    Manage…
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {stylePresets.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className="writr-selection-popover-chip"
+                      onClick={() => handleSelectionFormat({ kind: 'style', presetId: p.id })}
+                    >
+                      {p.name}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="writr-selection-popover-btn"
+                    onClick={() => handleSelectionFormat({ kind: 'clear_style' })}
+                  >
+                    Clear Style
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Bare `$rng$` / `/rng` Inline Input Popover */}
+      {rngPopover && (
+        <div
+          ref={rngPopoverRef}
+          data-testid="writr-rng-popover"
+          role="dialog"
+          aria-label="Insert RNG pool token"
+          className="writr-rng-popover writr-no-print"
+          style={{ left: rngPopover.x, top: rngPopover.y }}
+        >
+          <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-[#FFFBEB]">
+            <span>🎲 $rng:&lt;pool&gt;$</span>
+            <button
+              type="button"
+              onClick={handleCancelRngPopover}
+              className="border border-black bg-[#2E1A47] px-1 text-[9px]"
+            >
+              Esc
+            </button>
+          </div>
+          <input
+            ref={rngInputRef}
+            type="text"
+            aria-label="RNG pool or prompt name"
+            value={rngInput}
+            onChange={(e) => setRngInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleConfirmRngPopover();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                handleCancelRngPopover();
+              }
+            }}
+            placeholder="weather, twist, or custom label..."
+            className="writr-rng-popover-input"
+          />
+          {normalizeRngPoolInput(rngInput) && (
+            <div className="mt-1 text-[9px] text-emerald-300">
+              Preview: <code>{`$rng:${normalizeRngPoolInput(rngInput)}$`}</code>
+            </div>
+          )}
+          {filteredRngSuggestions.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {filteredRngSuggestions.slice(0, 8).map((poolName) => (
+                <button
+                  key={poolName}
+                  type="button"
+                  className="writr-rng-suggestion"
+                  onClick={() => handleConfirmRngPopover(poolName)}
+                >
+                  {poolName}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="mt-2 flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => handleConfirmRngPopover()}
+              className="border border-black bg-[#FFFBEB] px-2 py-0.5 text-[10px] font-bold text-black"
+            >
+              Insert
+            </button>
+            {rngMatchPreview.matchedPool && (
+              <button
+                type="button"
+                onClick={handleRollRngNow}
+                className="border border-black bg-[#d1fae5] px-2 py-0.5 text-[10px] font-bold text-[#065f46]"
+              >
+                Roll Now
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleCancelRngPopover}
+              className="border border-black bg-[#2E1A47] px-2 py-0.5 text-[10px] text-[#E6E6FA]"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* `+placeholder` Quick Replace Popover (defaults to Current Document) */}
+      {plusReplacePopover && (() => {
+        const currentDocHits = replacePlusTokenInText(
+          fullDocumentText,
+          plusReplacePopover.name,
+          'X'
+        ).count;
+        const vaultHits = renamePlusTokenAcrossFiles(
+          getSyncedVaultFiles(),
+          plusReplacePopover.name,
+          'X'
+        ).totalReplacements;
+        return (
+          <div
+            ref={plusReplacePopoverRef}
+            data-testid="writr-plus-replace-popover"
+            role="dialog"
+            aria-label={`Replace +${plusReplacePopover.name}`}
+            className="writr-plus-replace-popover writr-no-print"
+            style={{ left: plusReplacePopover.x, top: plusReplacePopover.y }}
+          >
+            <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-[#FFFBEB]">
+              <span>+{plusReplacePopover.name}</span>
+              <button
+                type="button"
+                onClick={() => setPlusReplacePopover(null)}
+                className="border border-black bg-[#2E1A47] px-1 text-[9px]"
+              >
+                ×
+              </button>
+            </div>
+            <input
+              ref={plusReplaceInputRef}
+              type="text"
+              aria-label={`Final term for +${plusReplacePopover.name}`}
+              value={plusReplacePopover.value}
+              onChange={(e) =>
+                setPlusReplacePopover((prev) =>
+                  prev ? { ...prev, value: e.target.value } : null
+                )
+              }
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleConfirmPlusReplace();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setPlusReplacePopover(null);
+                }
+              }}
+              placeholder="Final term..."
+              className="writr-rng-popover-input"
+            />
+            <label className="mt-1.5 flex items-center gap-1.5 text-[10px] text-[#E6E6FA]">
+              <input
+                type="checkbox"
+                checked={plusReplacePopover.applyToVault}
+                onChange={(e) =>
+                  setPlusReplacePopover((prev) =>
+                    prev ? { ...prev, applyToVault: e.target.checked } : null
+                  )
+                }
+              />
+              <span>
+                Apply to whole vault ({vaultHits} hit{vaultHits === 1 ? '' : 's'})
+              </span>
+            </label>
+            <div className="mt-0.5 text-[9px] text-[#E6E6FA]/75">
+              Default: current doc ({currentDocHits} hit{currentDocHits === 1 ? '' : 's'}) · saves .bak first
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={() => void handleConfirmPlusReplace()}
+                className="border border-black bg-[#FFFBEB] px-2 py-0.5 text-[10px] font-bold text-black"
+              >
+                Replace (.bak)
+              </button>
+              <button
+                type="button"
+                onClick={() => void handlePromotePlusToAlias(plusReplacePopover.name, true)}
+                className="border border-black bg-[#E6E6FA] px-2 py-0.5 text-[10px] font-bold text-black"
+              >
+                Promote → @alias
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Style Manager Drawer / Modal */}
+      {isStyleManagerOpen && (
+        <div
+          data-testid="writr-style-manager"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Style Manager"
+          className="writr-no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 font-mono text-xs text-[#E6E6FA]"
+        >
+          <div className="writr-alias-card-modal w-full max-w-3xl max-h-[90vh] overflow-y-auto p-3 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-black pb-2">
+              <div>
+                <span className="font-bold uppercase text-[#FFFBEB]">Style Manager</span>
+                <span className="ml-2 text-[10px] text-[#E6E6FA]/75">
+                  Persists to <code>{stylesPath}</code> (.bak + .tmp)
+                </span>
+              </div>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleSaveStylesToVault()}
+                  className="border border-black bg-[#FFFBEB] px-2 py-0.5 text-[10px] font-bold text-black"
+                >
+                  Save Styles (.bak)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsStyleManagerOpen(false)}
+                  className="border border-black bg-[#E6E6FA] px-2 py-0.5 text-[10px] font-bold text-black"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-[200px_1fr]">
+              {/* Preset List */}
+              <div className="space-y-1.5 border-b border-black pb-2 md:border-b-0 md:border-r md:pb-0 md:pr-2">
+                {stylePresets.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setSelectedStyleId(p.id)}
+                    className={`block w-full truncate border border-black px-2 py-1 text-left text-[11px] font-bold ${
+                      p.id === selectedStylePreset?.id
+                        ? 'bg-[#FFFBEB] text-black'
+                        : 'bg-[#2E1A47] text-[#E6E6FA] hover:bg-[#432668]'
+                    }`}
+                  >
+                    {p.name}
+                  </button>
+                ))}
+                <div className="flex gap-1 pt-2">
+                  <input
+                    type="text"
+                    aria-label="New style preset name"
+                    placeholder="New style..."
+                    value={newStyleName}
+                    onChange={(e) => setNewStyleName(e.target.value)}
+                    className="min-w-0 flex-1 border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[10px] text-[#FFFBEB]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const name = newStyleName.trim() || 'Custom Style';
+                      const res = createStylePreset(stylePresets, {
+                        name,
+                        fontFamily: 'classic-docs',
+                        fontSize: 16,
+                        fontSizeUnit: 'px',
+                        lineHeight: 1.7,
+                        marginTopPx: 4,
+                        marginBottomPx: 8,
+                        indentLeft: 0,
+                        indentRight: 0,
+                        firstLineIndent: 0,
+                        indentUnit: 'ch',
+                      });
+                      setStylePresets(res.presets);
+                      setSelectedStyleId(res.created.id);
+                      setNewStyleName('');
+                      setStylesDirty(true);
+                    }}
+                    className="border border-black bg-[#E6E6FA] px-1.5 py-0.5 text-[10px] font-bold text-black"
+                  >
+                    +Add
+                  </button>
+                </div>
+                {selectedStylePreset && (
+                  <div className="flex gap-1 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = duplicateStylePreset(stylePresets, selectedStylePreset.id);
+                        setStylePresets(res.presets);
+                        if (res.created) setSelectedStyleId(res.created.id);
+                        setStylesDirty(true);
+                      }}
+                      className="flex-1 border border-black bg-[#2E1A47] px-1 py-0.5 text-[9px]"
+                    >
+                      Duplicate
+                    </button>
+                    {stylePresets.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = deleteStylePreset(stylePresets, selectedStylePreset.id);
+                          setStylePresets(next);
+                          setSelectedStyleId(next[0]?.id || '');
+                          setStylesDirty(true);
+                        }}
+                        className="border border-black bg-rose-950 px-1.5 py-0.5 text-[9px] text-[#FFFBEB]"
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Selected Preset Editor */}
+              {selectedStylePreset && (
+                <div className="space-y-2 text-[11px]">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <label className="space-y-0.5">
+                      <span className="text-[10px] text-[#E6E6FA]/80">Name</span>
+                      <input
+                        type="text"
+                        value={selectedStylePreset.name}
+                        onChange={(e) => {
+                          setStylePresets((prev) =>
+                            updateStylePreset(prev, selectedStylePreset.id, { name: e.target.value })
+                          );
+                          setStylesDirty(true);
+                        }}
+                        className="w-full border border-black bg-[#0d0b14] px-2 py-1 text-[#FFFBEB]"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px] text-[#E6E6FA]/80">Font Family (Offline)</span>
+                      <select
+                        value={selectedStylePreset.fontFamily}
+                        onChange={(e) => {
+                          setStylePresets((prev) =>
+                            updateStylePreset(prev, selectedStylePreset.id, {
+                              fontFamily: e.target.value,
+                            })
+                          );
+                          setStylesDirty(true);
+                        }}
+                        className="w-full border border-black bg-[#2E1A47] px-2 py-1 text-[#FFFBEB]"
+                      >
+                        {LOCAL_FONT_PACKS.map((fp) => (
+                          <option key={fp.id} value={fp.id}>
+                            {fp.label}
+                          </option>
+                        ))}
+                        {surface.customFontFamily && (
+                          <option value="custom">Loaded Local: {surface.customFontFamily}</option>
+                        )}
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <label className="space-y-0.5">
+                      <span className="text-[10px]">Size</span>
+                      <input
+                        type="number"
+                        step={selectedStylePreset.fontSizeUnit === 'rem' ? 0.05 : 1}
+                        value={selectedStylePreset.fontSize}
+                        onChange={(e) => {
+                          setStylePresets((prev) =>
+                            updateStylePreset(prev, selectedStylePreset.id, {
+                              fontSize: Number(e.target.value),
+                            })
+                          );
+                          setStylesDirty(true);
+                        }}
+                        className="w-full border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px]">Unit</span>
+                      <select
+                        value={selectedStylePreset.fontSizeUnit}
+                        onChange={(e) => {
+                          setStylePresets((prev) =>
+                            updateStylePreset(prev, selectedStylePreset.id, {
+                              fontSizeUnit: e.target.value as StyleFontSizeUnit,
+                            })
+                          );
+                          setStylesDirty(true);
+                        }}
+                        className="w-full border border-black bg-[#2E1A47] px-1.5 py-0.5 text-[#FFFBEB]"
+                      >
+                        <option value="px">px</option>
+                        <option value="rem">rem</option>
+                      </select>
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px]">Line Height</span>
+                      <input
+                        type="number"
+                        step="0.05"
+                        value={selectedStylePreset.lineHeight}
+                        onChange={(e) => {
+                          setStylePresets((prev) =>
+                            updateStylePreset(prev, selectedStylePreset.id, {
+                              lineHeight: Number(e.target.value),
+                            })
+                          );
+                          setStylesDirty(true);
+                        }}
+                        className="w-full border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px]">Indent Unit</span>
+                      <select
+                        value={selectedStylePreset.indentUnit}
+                        onChange={(e) => {
+                          setStylePresets((prev) =>
+                            updateStylePreset(prev, selectedStylePreset.id, {
+                              indentUnit: e.target.value as StyleIndentUnit,
+                            })
+                          );
+                          setStylesDirty(true);
+                        }}
+                        className="w-full border border-black bg-[#2E1A47] px-1.5 py-0.5 text-[#FFFBEB]"
+                      >
+                        <option value="ch">ch</option>
+                        <option value="px">px</option>
+                        <option value="em">em</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    <label className="space-y-0.5">
+                      <span className="text-[10px]">Top (px)</span>
+                      <input
+                        type="number"
+                        value={selectedStylePreset.marginTopPx}
+                        onChange={(e) => {
+                          setStylePresets((prev) =>
+                            updateStylePreset(prev, selectedStylePreset.id, {
+                              marginTopPx: Number(e.target.value),
+                            })
+                          );
+                          setStylesDirty(true);
+                        }}
+                        className="w-full border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px]">Bottom (px)</span>
+                      <input
+                        type="number"
+                        value={selectedStylePreset.marginBottomPx}
+                        onChange={(e) => {
+                          setStylePresets((prev) =>
+                            updateStylePreset(prev, selectedStylePreset.id, {
+                              marginBottomPx: Number(e.target.value),
+                            })
+                          );
+                          setStylesDirty(true);
+                        }}
+                        className="w-full border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px]">Left</span>
+                      <input
+                        type="number"
+                        value={selectedStylePreset.indentLeft}
+                        onChange={(e) => {
+                          setStylePresets((prev) =>
+                            updateStylePreset(prev, selectedStylePreset.id, {
+                              indentLeft: Number(e.target.value),
+                            })
+                          );
+                          setStylesDirty(true);
+                        }}
+                        className="w-full border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px]">Right</span>
+                      <input
+                        type="number"
+                        value={selectedStylePreset.indentRight}
+                        onChange={(e) => {
+                          setStylePresets((prev) =>
+                            updateStylePreset(prev, selectedStylePreset.id, {
+                              indentRight: Number(e.target.value),
+                            })
+                          );
+                          setStylesDirty(true);
+                        }}
+                        className="w-full border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px]">1st Line</span>
+                      <input
+                        type="number"
+                        value={selectedStylePreset.firstLineIndent}
+                        onChange={(e) => {
+                          setStylePresets((prev) =>
+                            updateStylePreset(prev, selectedStylePreset.id, {
+                              firstLineIndent: Number(e.target.value),
+                            })
+                          );
+                          setStylesDirty(true);
+                        }}
+                        className="w-full border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                      />
+                    </label>
+                  </div>
+
+                  {/* WCAG-Safe Color Swatches */}
+                  <div className="space-y-1">
+                    <div className="text-[10px] text-[#E6E6FA]/80">
+                      Theme-Safe Colors (WCAG &ge; 4.5:1 across all 6 themes)
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {WCAG_STYLE_COLOR_SWATCHES.map((sw) => (
+                        <button
+                          key={sw.label}
+                          type="button"
+                          onClick={() => {
+                            setStylePresets((prev) =>
+                              updateStylePreset(prev, selectedStylePreset.id, {
+                                textColor: sw.textColor,
+                                highlightColor: sw.highlightColor,
+                              })
+                            );
+                            setStylesDirty(true);
+                          }}
+                          className="border border-black bg-[#2E1A47] px-1.5 py-0.5 text-[10px] text-[#FFFBEB]"
+                        >
+                          {sw.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-1 text-[10px]">
+                      <input
+                        type="text"
+                        aria-label="Custom text hex color"
+                        placeholder="#111827"
+                        value={customFgHex}
+                        onChange={(e) => setCustomFgHex(e.target.value)}
+                        className="w-24 border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                      />
+                      <input
+                        type="text"
+                        aria-label="Custom highlight hex color"
+                        placeholder="#fffbeb"
+                        value={customBgHex}
+                        onChange={(e) => setCustomBgHex(e.target.value)}
+                        className="w-24 border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStylePresets((prev) =>
+                            updateStylePreset(prev, selectedStylePreset.id, {
+                              textColor: customFgHex.trim() || undefined,
+                              highlightColor: customBgHex.trim() || undefined,
+                            })
+                          );
+                          setStylesDirty(true);
+                        }}
+                        className="border border-black bg-[#E6E6FA] px-2 py-0.5 font-bold text-black"
+                      >
+                        Apply Hex
+                      </button>
+                      {customFgHex && customBgHex && (() => {
+                        const ratio = computeHexContrastRatio(customFgHex, customBgHex);
+                        if (ratio === null) return null;
+                        return (
+                          <span className={ratio >= 4.5 ? 'text-emerald-300' : 'text-amber-300'}>
+                            Contrast: {ratio}:1 {ratio >= 4.5 ? '✓ AA' : '(low)'}
+                          </span>
+                        );
+                      })()}
+                    </div>
+                  </div>
+
+                  {/* Live Preview Card */}
+                  <div className="border-2 border-black bg-white p-2 text-[#111827]">
+                    <div className="mb-1 text-[9px] uppercase text-slate-500">Live Preview</div>
+                    <div
+                      style={
+                        resolveStylePresetCss(
+                          selectedStylePreset,
+                          surface.customFontFamily
+                        ) as React.CSSProperties
+                      }
+                    >
+                      The rain smelled of iron and lantern oil along the canal lock.
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Insert Table + Linked Cells Modal */}
+      {isTableModalOpen && (
+        <div
+          data-testid="writr-table-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Insert Table and Linked Cells"
+          className="writr-no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 font-mono text-xs text-[#E6E6FA]"
+        >
+          <div className="writr-alias-card-modal w-full max-w-2xl max-h-[90vh] overflow-y-auto p-3 space-y-3">
+            <div className="flex items-center justify-between border-b-2 border-black pb-2">
+              <span className="font-bold uppercase text-[#FFFBEB]">
+                Insert Table &amp; Linked Cells
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsTableModalOpen(false)}
+                className="border border-black bg-[#E6E6FA] px-2 py-0.5 text-[10px] font-bold text-black"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[auto_1fr]">
+              {/* Quick 5x5 Dimension Picker */}
+              <div className="space-y-1">
+                <div className="text-[10px] font-bold text-[#FFFBEB]">
+                  Size: {tableRows}×{tableCols}
+                </div>
+                <div className="grid grid-cols-5 gap-0.5">
+                  {[1, 2, 3, 4, 5].map((r) =>
+                    [1, 2, 3, 4, 5].map((c) => {
+                      const active = r <= tableRows && c <= tableCols;
+                      return (
+                        <button
+                          key={`${r}x${c}`}
+                          type="button"
+                          aria-label={`Select ${r} by ${c} table`}
+                          onClick={() => {
+                            setTableRows(r);
+                            setTableCols(c);
+                          }}
+                          className={`h-5 w-5 border border-black ${
+                            active ? 'bg-[#FFFBEB]' : 'bg-[#2E1A47]'
+                          }`}
+                        />
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1">
+                    <span>Rows</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={tableRows}
+                      onChange={(e) => setTableRows(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-14 border border-black bg-[#0d0b14] px-1 py-0.5 text-[#FFFBEB]"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1">
+                    <span>Cols</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={tableCols}
+                      onChange={(e) => setTableCols(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-14 border border-black bg-[#0d0b14] px-1 py-0.5 text-[#FFFBEB]"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={tableIncludeHeader}
+                      onChange={(e) => setTableIncludeHeader(e.target.checked)}
+                    />
+                    <span>Header Row</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1">
+                    <span>Align</span>
+                    <select
+                      value={tableAlign}
+                      onChange={(e) => setTableAlign(e.target.value as TableColumnAlign)}
+                      className="border border-black bg-[#2E1A47] px-1.5 py-0.5 text-[#FFFBEB]"
+                    >
+                      <option value="left">Left</option>
+                      <option value="center">Center</option>
+                      <option value="right">Right</option>
+                    </select>
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleInsertStandardTable}
+                  className="border border-black bg-[#FFFBEB] px-3 py-1 text-[10px] font-bold text-black"
+                >
+                  Insert {tableRows}×{tableCols} Table
+                </button>
+              </div>
+            </div>
+
+            {/* Optional Link Cell / Table Data Section */}
+            <div className="border-t-2 border-black pt-2 space-y-2">
+              <label className="inline-flex items-center gap-2 font-bold text-[#FFFBEB]">
+                <input
+                  type="checkbox"
+                  data-testid="writr-link-cell-toggle"
+                  checked={tableLinkEnabled}
+                  onChange={(e) => setTableLinkEnabled(e.target.checked)}
+                />
+                <span>🔗 Link Cell / Table Data (.csv or .md)</span>
+              </label>
+
+              {tableLinkEnabled && (
+                <div className="space-y-2 border border-black bg-[#2E1A47]/60 p-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTableLinkMode('cell')}
+                      className={`border border-black px-2 py-0.5 text-[10px] font-bold ${
+                        tableLinkMode === 'cell' ? 'bg-[#FFFBEB] text-black' : 'bg-[#1E1E2E]'
+                      }`}
+                    >
+                      Single Linked Cell
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTableLinkMode('table')}
+                      className={`border border-black px-2 py-0.5 text-[10px] font-bold ${
+                        tableLinkMode === 'table' ? 'bg-[#FFFBEB] text-black' : 'bg-[#1E1E2E]'
+                      }`}
+                    >
+                      Entire Linked Table
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    <select
+                      aria-label="Pick linked vault file"
+                      value={tableLinkSourcePath}
+                      onChange={(e) => setTableLinkSourcePath(e.target.value)}
+                      className="border border-black bg-[#1E1E2E] px-2 py-1 text-[#FFFBEB]"
+                    >
+                      <option value="">Choose .csv or .md file...</option>
+                      {linkSourceCandidates.map((f) => (
+                        <option key={f.relativePath} value={f.relativePath}>
+                          {f.relativePath}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      aria-label="Linked file path"
+                      value={tableLinkSourcePath}
+                      onChange={(e) => setTableLinkSourcePath(e.target.value)}
+                      placeholder="data/budget.csv or lore/city.md"
+                      className="border border-black bg-[#0d0b14] px-2 py-1 text-[#FFFBEB]"
+                    />
+                  </div>
+
+                  {tableLinkMode === 'cell' ? (
+                    tableLinkSourcePath.toLowerCase().endsWith('.csv') ? (
+                      <div className="space-y-1.5">
+                        <div className="flex gap-1.5 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => setTableCsvSelectorMode('rowcol')}
+                            className={`border border-black px-1.5 py-0.5 ${
+                              tableCsvSelectorMode === 'rowcol' ? 'bg-[#E6E6FA] text-black font-bold' : 'bg-[#1E1E2E]'
+                            }`}
+                          >
+                            Row / Col
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTableCsvSelectorMode('where')}
+                            className={`border border-black px-1.5 py-0.5 ${
+                              tableCsvSelectorMode === 'where' ? 'bg-[#E6E6FA] text-black font-bold' : 'bg-[#1E1E2E]'
+                            }`}
+                          >
+                            Key Match
+                          </button>
+                        </div>
+                        {tableCsvSelectorMode === 'rowcol' ? (
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              type="text"
+                              aria-label="CSV row"
+                              value={tableCsvRow}
+                              onChange={(e) => setTableCsvRow(e.target.value)}
+                              placeholder="row (1-based)"
+                              className="w-24 border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                            />
+                            <input
+                              type="text"
+                              aria-label="CSV column"
+                              value={tableCsvCol}
+                              onChange={(e) => setTableCsvCol(e.target.value)}
+                              placeholder="col name or #"
+                              className="w-36 border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                            />
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              type="text"
+                              value={tableCsvWhereCol}
+                              onChange={(e) => setTableCsvWhereCol(e.target.value)}
+                              placeholder="match col (optional)"
+                              className="w-32 border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                            />
+                            <input
+                              type="text"
+                              value={tableCsvWhereVal}
+                              onChange={(e) => setTableCsvWhereVal(e.target.value)}
+                              placeholder="match value"
+                              className="w-32 border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                            />
+                            <input
+                              type="text"
+                              value={tableCsvCol}
+                              onChange={(e) => setTableCsvCol(e.target.value)}
+                              placeholder="target col"
+                              className="w-28 border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <div className="flex gap-1.5 text-[10px]">
+                          {(['yaml', 'heading', 'table'] as const).map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => setTableMdSelectorMode(m)}
+                              className={`border border-black px-1.5 py-0.5 ${
+                                tableMdSelectorMode === m ? 'bg-[#E6E6FA] text-black font-bold' : 'bg-[#1E1E2E]'
+                              }`}
+                            >
+                              {m === 'yaml' ? 'YAML Key' : m === 'heading' ? 'Heading' : 'Table Cell'}
+                            </button>
+                          ))}
+                        </div>
+                        {tableMdSelectorMode === 'yaml' && (
+                          <input
+                            type="text"
+                            value={tableMdKey}
+                            onChange={(e) => setTableMdKey(e.target.value)}
+                            placeholder="frontmatter key (e.g. title or meta.status)"
+                            className="w-full border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                          />
+                        )}
+                        {tableMdSelectorMode === 'heading' && (
+                          <input
+                            type="text"
+                            value={tableMdHeading}
+                            onChange={(e) => setTableMdHeading(e.target.value)}
+                            placeholder="Heading title (e.g. Summary)"
+                            className="w-full border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                          />
+                        )}
+                        {tableMdSelectorMode === 'table' && (
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              type="text"
+                              value={tableMdTableIndex}
+                              onChange={(e) => setTableMdTableIndex(e.target.value)}
+                              placeholder="table #"
+                              className="w-16 border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                            />
+                            <input
+                              type="text"
+                              value={tableMdTableRow}
+                              onChange={(e) => setTableMdTableRow(e.target.value)}
+                              placeholder="row #"
+                              className="w-16 border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                            />
+                            <input
+                              type="text"
+                              value={tableMdTableCol}
+                              onChange={(e) => setTableMdTableCol(e.target.value)}
+                              placeholder="col name/#"
+                              className="w-32 border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[#FFFBEB]"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                      <span>Source Mode:</span>
+                      {(['csv', 'md-table', 'md-yaml'] as const).map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => setTableLinkTableKind(k)}
+                          className={`border border-black px-2 py-0.5 ${
+                            tableLinkTableKind === k ? 'bg-[#E6E6FA] text-black font-bold' : 'bg-[#1E1E2E]'
+                          }`}
+                        >
+                          {k}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {tableLinkMode === 'cell' && configuredLinkToken && (
+                    <div className="border border-black bg-[#0d0b14] p-1.5 text-[10px]">
+                      <div>
+                        Token: <code className="text-[#a5f3fc]">{configuredLinkToken}</code>
+                      </div>
+                      <div className={tableLiveLinkPreview?.ok ? 'text-emerald-300' : 'text-rose-300'}>
+                        {tableLiveLinkPreview?.ok
+                          ? `Resolved value: ${tableLiveLinkPreview.value}`
+                          : tableLiveLinkPreview?.error || 'Select a valid file/selector'}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex gap-2">
+                    {tableLinkMode === 'cell' ? (
+                      <button
+                        type="button"
+                        onClick={handleInsertLinkedCellAction}
+                        className="border border-black bg-[#FFFBEB] px-3 py-1 text-[10px] font-bold text-black"
+                      >
+                        Insert Linked Cell
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleInsertLinkedTableAction}
+                        className="border border-black bg-[#FFFBEB] px-3 py-1 text-[10px] font-bold text-black"
+                      >
+                        Insert Linked Table
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* `@alias` Index Card Modal (type-adaptive fields, Final Term Replace All, Backlinks) */}
+      {aliasCard && (() => {
+        const schema = ALIAS_TYPE_FIELD_SCHEMAS[aliasCard.type];
+        const syncedForBacklinks = getSyncedVaultFiles();
+        const backlinks = findAliasBacklinks(syncedForBacklinks, aliasCard.alias, {
+          activePath,
+          activeContent: fullDocumentText,
+        });
+        const scopedMatchCount = replaceAliasAcrossFiles(
+          syncedForBacklinks,
+          aliasCard.alias,
+          'X',
+          {
+            onlyPath: aliasCard.replaceScope === 'current' ? activePath : null,
+            scopeDir: aliasCard.replaceScope === 'scope' ? cleanScopeDir || null : null,
+          }
+        ).totalReplacements;
+
+        return (
+          <div
+            data-testid="writr-alias-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Index Card for @${aliasCard.alias}`}
+            className="writr-no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 font-mono text-xs text-[#E6E6FA]"
+          >
+            <div className="writr-alias-card-modal w-full max-w-3xl max-h-[90vh] overflow-y-auto p-3 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-black pb-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold uppercase text-[#FFFBEB]">
+                    📇 @{aliasCard.alias} Index Card
+                  </span>
+                  <select
+                    aria-label="Alias Type"
+                    value={aliasCard.type}
+                    onChange={(e) => {
+                      const nextType = e.target.value as AliasEntityType;
+                      setAliasCard((prev) => (prev ? { ...prev, type: nextType } : null));
+                    }}
+                    className="border border-black bg-[#2E1A47] px-2 py-0.5 text-[11px] font-bold text-[#FFFBEB]"
+                  >
+                    {ALIAS_ENTITY_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAliasCard(null)}
+                  className="border border-black bg-[#E6E6FA] px-2 py-0.5 text-[10px] font-bold text-black"
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-[1.25fr_1fr]">
+                {/* Left: Type-Adaptive Fields + Final Term Replace */}
+                <div className="space-y-2">
+                  <label className="block space-y-0.5">
+                    <span className="text-[10px] text-[#E6E6FA]/80">Display / Final Name</span>
+                    <input
+                      type="text"
+                      value={aliasCard.name}
+                      onChange={(e) =>
+                        setAliasCard((prev) => (prev ? { ...prev, name: e.target.value } : null))
+                      }
+                      className="w-full border border-black bg-[#0d0b14] px-2 py-1 text-[#FFFBEB]"
+                    />
+                  </label>
+
+                  {schema.map((fieldDef) => (
+                    <label key={fieldDef.key} className="block space-y-0.5">
+                      <span className="text-[10px] text-[#E6E6FA]/80">{fieldDef.label}</span>
+                      {fieldDef.multiline ? (
+                        <textarea
+                          rows={3}
+                          placeholder={fieldDef.placeholder}
+                          value={aliasCard.fields[fieldDef.key] ?? ''}
+                          onChange={(e) =>
+                            setAliasCard((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    fields: { ...prev.fields, [fieldDef.key]: e.target.value },
+                                  }
+                                : null
+                            )
+                          }
+                          className="w-full border border-black bg-[#0d0b14] px-2 py-1 text-[#FFFBEB]"
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          placeholder={fieldDef.placeholder}
+                          value={aliasCard.fields[fieldDef.key] ?? ''}
+                          onChange={(e) =>
+                            setAliasCard((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    fields: { ...prev.fields, [fieldDef.key]: e.target.value },
+                                  }
+                                : null
+                            )
+                          }
+                          className="w-full border border-black bg-[#0d0b14] px-2 py-1 text-[#FFFBEB]"
+                        />
+                      )}
+                    </label>
+                  ))}
+
+                  {aliasCard.type === 'custom' && (
+                    <div className="space-y-1 border border-black bg-[#2E1A47]/50 p-2">
+                      <div className="flex items-center justify-between text-[10px] font-bold text-[#FFFBEB]">
+                        <span>Custom Key / Value Fields</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAliasCard((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    customEntries: [...prev.customEntries, { key: '', value: '' }],
+                                  }
+                                : null
+                            )
+                          }
+                          className="border border-black bg-[#E6E6FA] px-1.5 py-0.5 text-[9px] text-black"
+                        >
+                          + Field
+                        </button>
+                      </div>
+                      {aliasCard.customEntries.map((entry, idx) => (
+                        <div key={idx} className="flex gap-1">
+                          <input
+                            type="text"
+                            placeholder="key"
+                            value={entry.key}
+                            onChange={(e) =>
+                              setAliasCard((prev) => {
+                                if (!prev) return null;
+                                const next = [...prev.customEntries];
+                                next[idx] = { ...next[idx], key: e.target.value };
+                                return { ...prev, customEntries: next };
+                              })
+                            }
+                            className="w-28 border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[10px] text-[#FFFBEB]"
+                          />
+                          <input
+                            type="text"
+                            placeholder="value"
+                            value={entry.value}
+                            onChange={(e) =>
+                              setAliasCard((prev) => {
+                                if (!prev) return null;
+                                const next = [...prev.customEntries];
+                                next[idx] = { ...next[idx], value: e.target.value };
+                                return { ...prev, customEntries: next };
+                              })
+                            }
+                            className="min-w-0 flex-1 border border-black bg-[#0d0b14] px-1.5 py-0.5 text-[10px] text-[#FFFBEB]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAliasCard((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      customEntries: prev.customEntries.filter((_, i) => i !== idx),
+                                    }
+                                  : null
+                              )
+                            }
+                            className="border border-black bg-rose-950 px-1.5 text-[10px]"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <label className="inline-flex items-center gap-1.5 text-[10px]">
+                      <input
+                        type="checkbox"
+                        checked={aliasCard.syncWorldBible}
+                        onChange={(e) =>
+                          setAliasCard((prev) =>
+                            prev ? { ...prev, syncWorldBible: e.target.checked } : null
+                          )
+                        }
+                      />
+                      <span>Sync world-bible/{aliasCard.alias.toLowerCase()}.md</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveAliasCard()}
+                      className="border border-black bg-[#FFFBEB] px-3 py-1 text-[10px] font-bold text-black"
+                    >
+                      Save Card (.bak)
+                    </button>
+                  </div>
+
+                  {/* Prominent Final Term / Replace All */}
+                  <div className="space-y-1.5 border-2 border-black bg-[#2E1A47] p-2">
+                    <div className="font-bold text-[#FFFBEB]">
+                      Final Term / Replace All ({scopedMatchCount} match
+                      {scopedMatchCount === 1 ? '' : 'es'})
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <input
+                        type="text"
+                        aria-label="Final Term to replace alias"
+                        placeholder={aliasCard.name || 'Final replacement text...'}
+                        value={aliasCard.finalTerm}
+                        onChange={(e) =>
+                          setAliasCard((prev) =>
+                            prev ? { ...prev, finalTerm: e.target.value } : null
+                          )
+                        }
+                        className="min-w-0 flex-1 border border-black bg-[#0d0b14] px-2 py-1 text-[#FFFBEB]"
+                      />
+                      <select
+                        aria-label="Alias replace scope"
+                        value={aliasCard.replaceScope}
+                        onChange={(e) =>
+                          setAliasCard((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  replaceScope: e.target.value as 'current' | 'scope' | 'vault',
+                                }
+                              : null
+                          )
+                        }
+                        className="border border-black bg-[#1E1E2E] px-1.5 py-1 text-[10px] text-[#FFFBEB]"
+                      >
+                        <option value="current">Current Doc</option>
+                        {cleanScopeDir && <option value="scope">Scope ({cleanScopeDir})</option>}
+                        <option value="vault">Whole Vault</option>
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleResolveAliasGlobally()}
+                      className="w-full border border-black bg-[#E6E6FA] px-2 py-1 text-[10px] font-bold text-black hover:bg-[#FFFBEB]"
+                    >
+                      Final Term / Replace All (.bak snapshot first)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Right: Cross-Document Used In / Backlinks */}
+                <div className="space-y-1.5 border-t border-black pt-2 md:border-l md:border-t-0 md:pl-3 md:pt-0">
+                  <div className="font-bold text-[#FFFBEB]">
+                    Used In / Backlinks ({backlinks.totalMatches} in {backlinks.files.length} file
+                    {backlinks.files.length === 1 ? '' : 's'})
+                  </div>
+                  <div className="max-h-96 overflow-y-auto space-y-2 pr-1">
+                    {backlinks.files.length === 0 ? (
+                      <div className="text-[10px] text-[#E6E6FA]/75">
+                        No occurrences of @{aliasCard.alias} found outside emails/code blocks.
+                      </div>
+                    ) : (
+                      backlinks.files.map((group) => (
+                        <div key={group.filePath} className="space-y-1">
+                          <div className="flex items-center justify-between text-[10px] font-bold text-[#c4b5fd]">
+                            <span className="truncate">{group.filePath}</span>
+                            <span className="shrink-0">({group.count})</span>
+                          </div>
+                          {group.occurrences.map((occ, idx) => (
+                            <button
+                              key={`${occ.filePath}-${occ.startOffset}-${idx}`}
+                              type="button"
+                              onClick={() => handleJumpToBacklink(occ)}
+                              className="writr-backlink-item"
+                            >
+                              <div className="text-[9px] text-[#FFFBEB]/80">
+                                L{occ.lineNumber}
+                                {occ.sectionHeading ? ` · § ${occ.sectionHeading}` : ''}
+                              </div>
+                              <div className="truncate">{occ.snippet}</div>
+                            </button>
+                          ))}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

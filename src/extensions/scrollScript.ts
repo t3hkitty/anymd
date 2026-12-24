@@ -18,7 +18,74 @@ import {
   type ParsedBujoPlaceholder,
 } from '../plugins/pretentiousBujoBundle.js';
 import type { PickedVaultFile } from '../utils/localFilePicker';
-import { formatJrnlrTimestamp } from './atomicFlatFile';
+import { parseYamlFrontmatter } from '../utils/yamlFrontmatterParser';
+import {
+  atomicBulkCommit,
+  atomicUpsertVaultFile,
+  formatJrnlrTimestamp,
+  type FsaDirectoryHandleLike,
+} from './atomicFlatFile';
+
+export type AliasEntityType =
+  | 'character'
+  | 'location'
+  | 'item'
+  | 'faction'
+  | 'concept'
+  | 'custom';
+
+export const ALIAS_ENTITY_TYPES: readonly AliasEntityType[] = [
+  'character',
+  'location',
+  'item',
+  'faction',
+  'concept',
+  'custom',
+] as const;
+
+export interface AliasFieldDefinition {
+  key: string;
+  label: string;
+  placeholder: string;
+  multiline?: boolean;
+}
+
+export const ALIAS_TYPE_FIELD_SCHEMAS: Record<AliasEntityType, readonly AliasFieldDefinition[]> = {
+  character: [
+    { key: 'role', label: 'Role', placeholder: 'e.g. Scout, Archivist, Rival' },
+    { key: 'pronouns', label: 'Pronouns', placeholder: 'e.g. she/her, they/them' },
+    { key: 'traits', label: 'Traits (comma-separated)', placeholder: 'alert, stubborn, dry wit' },
+    { key: 'relationships', label: 'Relationships', placeholder: 'Allied with @maya; owes @kellan' },
+    { key: 'notes', label: 'Notes', placeholder: 'Voice cues, arc notes, secrets...', multiline: true },
+  ],
+  location: [
+    { key: 'region', label: 'Region / Parent', placeholder: 'e.g. Lower Docks, North Ridge' },
+    { key: 'climate', label: 'Climate / Vibe', placeholder: 'Salt mist, lantern-lit, bustling' },
+    { key: 'landmarks', label: 'Landmarks', placeholder: 'Old bell tower, canal lock #3' },
+    { key: 'notes', label: 'Notes', placeholder: 'Sensory details, transit links...', multiline: true },
+  ],
+  item: [
+    { key: 'category', label: 'Category', placeholder: 'e.g. Relic, Tool, Document' },
+    { key: 'owner', label: 'Owner / Location', placeholder: 'Held by @lyra / Vault shelf B' },
+    { key: 'properties', label: 'Properties', placeholder: 'Brass-bound, warm to the touch' },
+    { key: 'notes', label: 'Notes', placeholder: 'Origin, limits, story role...', multiline: true },
+  ],
+  faction: [
+    { key: 'leaders', label: 'Leader / Members', placeholder: 'Led by @warden; dock clerks' },
+    { key: 'goals', label: 'Goals', placeholder: 'Control night-ferry charters' },
+    { key: 'territory', label: 'Territory', placeholder: 'East Wharf and Customs Hall' },
+    { key: 'notes', label: 'Notes', placeholder: 'Alliances, rivalries, emblems...', multiline: true },
+  ],
+  concept: [
+    { key: 'category', label: 'Category', placeholder: 'e.g. Law, Magic Rule, Custom' },
+    { key: 'rules', label: 'Rules / Constraints', placeholder: 'Cannot cross running salt water' },
+    { key: 'related_terms', label: 'Related Terms', placeholder: '@bell_curfew, @wax_seal' },
+    { key: 'notes', label: 'Notes', placeholder: 'Implications, edge cases...', multiline: true },
+  ],
+  custom: [
+    { key: 'notes', label: 'Notes', placeholder: 'General notes for this entry...', multiline: true },
+  ],
+};
 
 export interface ScrollEntity {
   alias: string;
@@ -27,6 +94,8 @@ export interface ScrollEntity {
   summary: string;
   traits: string[];
   worldBiblePath?: string;
+  type?: AliasEntityType;
+  fields?: Record<string, string>;
 }
 
 export type AliasExpansionMode = 'live_until_bake' | 'instant_tab_expand';
@@ -109,7 +178,7 @@ export interface ScrollScriptParseResult {
 }
 
 export interface BakeGateIssue {
-  kind: 'unresolved_alias' | 'unresolved_plus' | 'unresolved_rng' | 'scroll_note';
+  kind: 'unresolved_alias' | 'unresolved_plus' | 'unresolved_rng' | 'scroll_note' | 'missing_link';
   token: string;
   lineIndex: number;
   message: string;
@@ -130,6 +199,29 @@ export interface BakeResult {
   rolledPools: Array<{ pool: string; value: string }>;
   strippedNoteCount: number;
   resolvedAliasCount: number;
+  resolvedLinkCount: number;
+  strippedStyleMarkerCount: number;
+}
+
+export type LinkedCellSourceKind = 'csv' | 'md';
+
+export interface ParsedLinkedCellToken {
+  raw: string;
+  sourcePath: string;
+  selector: string;
+  sourceKind: LinkedCellSourceKind;
+  startOffset: number;
+  endOffset: number;
+  lineIndex: number;
+}
+
+export interface ResolvedLinkedCell {
+  token: ParsedLinkedCellToken;
+  ok: boolean;
+  value: string;
+  sourcePath: string;
+  error?: string;
+  errorKind?: 'missing_file' | 'invalid_selector' | 'missing_value';
 }
 
 export interface SlashCommandResult {
@@ -217,6 +309,7 @@ export function parseEntitiesYaml(yamlText: string): Record<string, ScrollEntity
   const lines = String(yamlText || '').split(/\r?\n/);
   let current: ScrollEntity | null = null;
   let inTraits = false;
+  let inFields = false;
 
   const commit = () => {
     if (current && current.alias) {
@@ -240,6 +333,7 @@ export function parseEntitiesYaml(yamlText: string): Record<string, ScrollEntity
         traits: [],
       };
       inTraits = false;
+      inFields = false;
       continue;
     }
 
@@ -256,10 +350,27 @@ export function parseEntitiesYaml(yamlText: string): Record<string, ScrollEntity
         traits: [],
       };
       inTraits = false;
+      inFields = false;
       continue;
     }
 
     if (!current) continue;
+
+    if (inFields) {
+      if (indent >= 6) {
+        const fColon = trimmed.indexOf(':');
+        if (fColon > 0) {
+          const fKey = trimmed.slice(0, fColon).trim();
+          const fVal = unquoteYaml(trimmed.slice(fColon + 1).trim());
+          if (fKey) {
+            if (!current.fields) current.fields = {};
+            current.fields[fKey] = fVal;
+          }
+        }
+        continue;
+      }
+      inFields = false;
+    }
 
     if (inTraits && trimmed.startsWith('- ')) {
       const trait = unquoteYaml(trimmed.slice(2));
@@ -277,7 +388,18 @@ export function parseEntitiesYaml(yamlText: string): Record<string, ScrollEntity
     else if (key === 'name') current.name = unquoteYaml(rawVal);
     else if (key === 'role') current.role = unquoteYaml(rawVal);
     else if (key === 'summary') current.summary = unquoteYaml(rawVal);
-    else if (key === 'world_bible' || key === 'worldBiblePath') {
+    else if (key === 'type') {
+      const cand = unquoteYaml(rawVal).toLowerCase() as AliasEntityType;
+      if ((ALIAS_ENTITY_TYPES as readonly string[]).includes(cand)) {
+        current.type = cand;
+      }
+    } else if (key === 'fields') {
+      if (!rawVal) {
+        inFields = true;
+      } else if (rawVal === '{}') {
+        current.fields = {};
+      }
+    } else if (key === 'world_bible' || key === 'worldBiblePath') {
       current.worldBiblePath = unquoteYaml(rawVal);
     } else if (key === 'traits') {
       if (rawVal.startsWith('[') && rawVal.endsWith(']')) {
@@ -304,6 +426,9 @@ export function stringifyEntitiesYaml(entities: Record<string, ScrollEntity>): s
   for (const ent of list) {
     lines.push(`  - alias: ${JSON.stringify(ent.alias)}`);
     lines.push(`    name: ${JSON.stringify(ent.name || ent.alias)}`);
+    if (ent.type && (ALIAS_ENTITY_TYPES as readonly string[]).includes(ent.type)) {
+      lines.push(`    type: ${JSON.stringify(ent.type)}`);
+    }
     lines.push(`    role: ${JSON.stringify(ent.role || 'character')}`);
     lines.push(`    summary: ${JSON.stringify(ent.summary || '')}`);
     if (ent.worldBiblePath) {
@@ -311,6 +436,15 @@ export function stringifyEntitiesYaml(entities: Record<string, ScrollEntity>): s
     }
     const traits = Array.isArray(ent.traits) ? ent.traits.filter(Boolean) : [];
     lines.push(`    traits: [${traits.map((t) => JSON.stringify(t)).join(', ')}]`);
+    const fieldEntries = ent.fields
+      ? Object.entries(ent.fields).filter(([k, v]) => k.trim() && String(v ?? '').length > 0)
+      : [];
+    if (fieldEntries.length > 0) {
+      lines.push('    fields:');
+      for (const [k, v] of fieldEntries) {
+        lines.push(`      ${k.trim()}: ${JSON.stringify(String(v))}`);
+      }
+    }
   }
   lines.push('');
   return lines.join('\n');
@@ -357,7 +491,7 @@ export function parseScrollScript(
   const aliasRe = /@([A-Za-z][A-Za-z0-9_-]*)/g;
   const plusRe = /\+([A-Za-z][A-Za-z0-9_-]*)/g;
   const noteRe = /\{\[([\s\S]*?)\]\}/g;
-  const rngRe = /\$rng:([A-Za-z0-9_-]+)\$/g;
+  const rngRe = /\$rng:([^$\r\n]+)\$/g;
 
   for (const seg of segments) {
     if (seg.protected) continue;
@@ -466,9 +600,11 @@ export function parseScrollScript(
     // 5. $rng:<pool>$ tokens (disjoint from LaTeX `$x$` and Bujo `$date$`)
     rngRe.lastIndex = 0;
     while ((m = rngRe.exec(seg.value)) !== null) {
+      const pool = m[1].trim();
+      if (!pool) continue;
       const startOffset = seg.start + m.index;
       rngTokens.push({
-        pool: m[1],
+        pool,
         raw: m[0],
         startOffset,
         endOffset: startOffset + m[0].length,
@@ -694,12 +830,656 @@ export function renamePlusTokenAcrossFiles(
   return { updates, totalReplacements };
 }
 
+/* -------------------------------------------------------------------------- */
+/*  Linked Cells (`.csv` & `.md` Live Data Sources) & Table Builder           */
+/* -------------------------------------------------------------------------- */
+
+function normalizeLinkRelPath(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/\/$/, '');
+}
+
+function isUnsafeLinkPath(raw: string): boolean {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return true;
+  if (/^[A-Za-z]:/.test(trimmed) || /^[\\/]/.test(trimmed)) return true;
+  const parts = trimmed.replace(/\\/g, '/').split('/');
+  return parts.some((seg) => seg === '..');
+}
+
+function dirnameRelPath(relPath: string): string {
+  const clean = normalizeLinkRelPath(relPath);
+  const idx = clean.lastIndexOf('/');
+  return idx >= 0 ? clean.slice(0, idx) : '';
+}
+
+function stripLeadingFrontmatter(markdown: string): string {
+  return String(markdown || '').replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
+}
+
+function splitPipeRow(line: string): string[] {
+  const trimmed = line.trim();
+  const inner = trimmed.replace(/^\|/, '').replace(/\|$/, '');
+  const cells: string[] = [];
+  let cur = '';
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (ch === '\\' && i + 1 < inner.length && inner[i + 1] === '|') {
+      cur += '|';
+      i += 1;
+      continue;
+    }
+    if (ch === '|') {
+      cells.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function isPipeSeparatorRow(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|') && !trimmed.includes('-')) return false;
+  const cells = splitPipeRow(trimmed);
+  return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c.replace(/\s+/g, '')));
+}
+
+function sanitizePipeTableCell(value: string): string {
+  return String(value ?? '')
+    .replace(/\r?\n+/g, ' ')
+    .replace(/(?<!\\)\|/g, '\\|')
+    .trim();
+}
+
 /**
- * Evaluates the Bake / Export Gate for unresolved `@alias`, `+name`, `$rng:`, and `{[...]}` tokens.
+ * RFC-4180-safe CSV parser handling quoted commas, escaped `""`, CRLF/LF, and UTF-8 BOM.
+ */
+export function parseCsvTable(csvText: string): { headers: string[]; rows: string[][] } {
+  const src = String(csvText ?? '').replace(/^\uFEFF/, '');
+  if (!src.trim()) {
+    return { headers: [], rows: [] };
+  }
+
+  const allRows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field.trim());
+      field = '';
+    } else if (ch === '\r') {
+      row.push(field.trim());
+      field = '';
+      allRows.push(row);
+      row = [];
+      if (src[i + 1] === '\n') i += 1;
+    } else if (ch === '\n') {
+      row.push(field.trim());
+      field = '';
+      allRows.push(row);
+      row = [];
+    } else {
+      field += ch;
+    }
+  }
+
+  if (field.length > 0 || row.length > 0) {
+    row.push(field.trim());
+    allRows.push(row);
+  }
+
+  const nonEmpty = allRows.filter((r) => r.some((cell) => cell.length > 0));
+  if (nonEmpty.length === 0) {
+    return { headers: [], rows: [] };
+  }
+
+  return {
+    headers: nonEmpty[0],
+    rows: nonEmpty.slice(1),
+  };
+}
+
+/**
+ * Extracts GFM pipe tables from Markdown, skipping YAML frontmatter and fenced code blocks.
+ */
+export function parseMarkdownTables(
+  markdown: string
+): Array<{ headers: string[]; rows: string[][] }> {
+  const body = stripLeadingFrontmatter(markdown);
+  const lines = body.split(/\r?\n/);
+  const tables: Array<{ headers: string[]; rows: string[][] }> = [];
+  let inFence = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (/^```/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+
+    if (
+      i + 1 < lines.length &&
+      trimmed.includes('|') &&
+      isPipeSeparatorRow(lines[i + 1])
+    ) {
+      const headers = splitPipeRow(lines[i]);
+      const rows: string[][] = [];
+      let j = i + 2;
+      while (j < lines.length) {
+        const rowTrim = lines[j].trim();
+        if (!rowTrim || !rowTrim.includes('|') || /^```/.test(rowTrim)) break;
+        const parsedRow = splitPipeRow(lines[j]);
+        while (parsedRow.length < headers.length) parsedRow.push('');
+        rows.push(parsedRow.slice(0, headers.length));
+        j += 1;
+      }
+      tables.push({ headers, rows });
+      i = j - 1;
+    }
+  }
+
+  return tables;
+}
+
+/**
+ * Extracts the trimmed text under a matching Markdown heading (`#`..`######`, case-insensitive)
+ * up to the next heading of equal or higher level, ignoring frontmatter and fenced code blocks.
+ */
+export function extractMarkdownHeadingSection(
+  markdown: string,
+  headingQuery: string
+): string | null {
+  const query = String(headingQuery || '').trim().toLowerCase();
+  if (!query) return null;
+
+  const body = stripLeadingFrontmatter(markdown);
+  const lines = body.split(/\r?\n/);
+  let inFence = false;
+  let targetLevel: number | null = null;
+  const collected: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^```/.test(trimmed)) {
+      inFence = !inFence;
+      if (targetLevel !== null) collected.push(line);
+      continue;
+    }
+
+    if (!inFence) {
+      const hm = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(trimmed);
+      if (hm) {
+        const level = hm[1].length;
+        const title = hm[2].trim();
+        if (targetLevel !== null) {
+          if (level <= targetLevel) break;
+        } else if (title.toLowerCase() === query) {
+          targetLevel = level;
+          continue;
+        }
+      }
+    }
+
+    if (targetLevel !== null) {
+      collected.push(line);
+    }
+  }
+
+  if (targetLevel === null) return null;
+  return collected.join('\n').trim();
+}
+
+/**
+ * Parses `{{link:<relativePath>#<selector>}}` tokens outside protected code spans/fences.
+ */
+export function parseLinkedCellTokens(markdown: string): ParsedLinkedCellToken[] {
+  const src = String(markdown ?? '');
+  if (!src || !src.includes('{{link:')) return [];
+
+  const lineStarts = buildLineStarts(src);
+  const segments = splitProtectedCode(src);
+  const linkRe = /\{\{link:([^#\r\n{}]+)#([^\r\n{}]+)\}\}/g;
+  const out: ParsedLinkedCellToken[] = [];
+
+  for (const seg of segments) {
+    if (seg.protected) continue;
+    linkRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = linkRe.exec(seg.value)) !== null) {
+      const raw = m[0];
+      const sourcePath = m[1].trim();
+      const selector = m[2].trim();
+      const startOffset = seg.start + m.index;
+      const sourceKind: LinkedCellSourceKind = sourcePath.toLowerCase().endsWith('.csv')
+        ? 'csv'
+        : 'md';
+      out.push({
+        raw,
+        sourcePath,
+        selector,
+        sourceKind,
+        startOffset,
+        endOffset: startOffset + raw.length,
+        lineIndex: offsetToLine(lineStarts, startOffset),
+      });
+    }
+  }
+
+  return out;
+}
+
+function resolveTableCellFromSelector(
+  table: { headers: string[]; rows: string[][] },
+  selectorBody: string,
+  sourcePath: string,
+  token: ParsedLinkedCellToken
+): ResolvedLinkedCell {
+  const parts = selectorBody
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const params = new Map<string, string>();
+  for (const p of parts) {
+    const eq = p.indexOf('=');
+    if (eq > 0) {
+      params.set(p.slice(0, eq).trim().toLowerCase(), p.slice(eq + 1).trim());
+    }
+  }
+
+  const resolveColIndex = (colSpec: string | undefined): number => {
+    if (!colSpec) return -1;
+    const asNum = Number(colSpec);
+    if (Number.isInteger(asNum) && asNum >= 1 && asNum <= table.headers.length) {
+      return asNum - 1;
+    }
+    const targetLower = colSpec.toLowerCase();
+    return table.headers.findIndex((h) => h.trim().toLowerCase() === targetLower);
+  };
+
+  const colSpec = params.get('col');
+  const colIdx = resolveColIndex(colSpec);
+  if (colIdx < 0) {
+    return {
+      token,
+      ok: false,
+      value: '',
+      sourcePath,
+      errorKind: 'invalid_selector',
+      error: `Column "${colSpec || ''}" not found in "${sourcePath}".`,
+    };
+  }
+
+  const whereSpec = params.get('where');
+  const keySpec = params.get('key');
+  if (whereSpec || keySpec) {
+    let matchColIdx = 0;
+    let matchVal = keySpec ?? '';
+    if (whereSpec) {
+      const colonIdx = whereSpec.indexOf(':');
+      if (colonIdx <= 0) {
+        return {
+          token,
+          ok: false,
+          value: '',
+          sourcePath,
+          errorKind: 'invalid_selector',
+          error: `Invalid where selector "${whereSpec}" (expected col:value).`,
+        };
+      }
+      const matchColName = whereSpec.slice(0, colonIdx).trim();
+      matchVal = whereSpec.slice(colonIdx + 1).trim();
+      const foundCol = resolveColIndex(matchColName);
+      if (foundCol < 0) {
+        return {
+          token,
+          ok: false,
+          value: '',
+          sourcePath,
+          errorKind: 'invalid_selector',
+          error: `Match column "${matchColName}" not found in "${sourcePath}".`,
+        };
+      }
+      matchColIdx = foundCol;
+    }
+    const matchLower = matchVal.toLowerCase();
+    const matchedRow = table.rows.find(
+      (r) => String(r[matchColIdx] ?? '').trim().toLowerCase() === matchLower
+    );
+    if (!matchedRow) {
+      return {
+        token,
+        ok: false,
+        value: '',
+        sourcePath,
+        errorKind: 'missing_value',
+        error: `No row matching "${matchVal}" found in "${sourcePath}".`,
+      };
+    }
+    return {
+      token,
+      ok: true,
+      value: String(matchedRow[colIdx] ?? ''),
+      sourcePath,
+    };
+  }
+
+  const rowSpec = params.get('row');
+  const rowNum = Number(rowSpec);
+  if (!Number.isInteger(rowNum) || rowNum < 1 || rowNum > table.rows.length) {
+    return {
+      token,
+      ok: false,
+      value: '',
+      sourcePath,
+      errorKind: 'missing_value',
+      error: `Row ${rowSpec || '?'} out of range (1..${table.rows.length}) in "${sourcePath}".`,
+    };
+  }
+
+  return {
+    token,
+    ok: true,
+    value: String(table.rows[rowNum - 1][colIdx] ?? ''),
+    sourcePath,
+  };
+}
+
+function getNestedValueByDotPath(obj: Record<string, unknown>, dotPath: string): unknown {
+  const segments = dotPath
+    .split('.')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let cur: unknown = obj;
+  for (const seg of segments) {
+    if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
+    const rec = cur as Record<string, unknown>;
+    if (seg in rec) {
+      cur = rec[seg];
+    } else {
+      const ciKey = Object.keys(rec).find((k) => k.toLowerCase() === seg.toLowerCase());
+      if (!ciKey) return undefined;
+      cur = rec[ciKey];
+    }
+  }
+  return cur;
+}
+
+/**
+ * Resolves a single parsed `{{link:...}}` token against the vault `files` array.
+ */
+export function resolveLinkedCellToken(
+  token: ParsedLinkedCellToken,
+  files: PickedVaultFile[],
+  options?: { basePath?: string }
+): ResolvedLinkedCell {
+  if (isUnsafeLinkPath(token.sourcePath)) {
+    return {
+      token,
+      ok: false,
+      value: '',
+      sourcePath: token.sourcePath,
+      errorKind: 'invalid_selector',
+      error: `Unsafe linked source path: "${token.sourcePath}".`,
+    };
+  }
+
+  const normTarget = normalizeLinkRelPath(token.sourcePath);
+  const targetLower = normTarget.toLowerCase();
+  const baseDir = options?.basePath ? dirnameRelPath(options.basePath) : '';
+  const relativeTarget = baseDir
+    ? normalizeLinkRelPath(`${baseDir}/${normTarget}`).toLowerCase()
+    : '';
+
+  const found = (files || []).find((f) => {
+    const fNorm = normalizeLinkRelPath(f.relativePath || f.name).toLowerCase();
+    return fNorm === targetLower || (Boolean(relativeTarget) && fNorm === relativeTarget);
+  });
+
+  if (!found) {
+    return {
+      token,
+      ok: false,
+      value: '',
+      sourcePath: normTarget,
+      errorKind: 'missing_file',
+      error: `Linked source file missing: "${normTarget}"`,
+    };
+  }
+
+  const sourcePath = normalizeLinkRelPath(found.relativePath || found.name);
+  const content = String(found.content ?? '');
+
+  if (token.sourceKind === 'csv') {
+    const csv = parseCsvTable(content);
+    if (csv.headers.length === 0) {
+      return {
+        token,
+        ok: false,
+        value: '',
+        sourcePath,
+        errorKind: 'missing_value',
+        error: `CSV file "${sourcePath}" has no header row.`,
+      };
+    }
+    return resolveTableCellFromSelector(csv, token.selector, sourcePath, token);
+  }
+
+  const sel = token.selector.trim();
+  const selLower = sel.toLowerCase();
+
+  if (selLower.startsWith('yaml:') || selLower.startsWith('fm:')) {
+    const keyPath = sel.slice(sel.indexOf(':') + 1).trim();
+    if (!keyPath) {
+      return {
+        token,
+        ok: false,
+        value: '',
+        sourcePath,
+        errorKind: 'invalid_selector',
+        error: `Empty YAML key selector in "${token.raw}".`,
+      };
+    }
+    const { metadata } = parseYamlFrontmatter(content);
+    const val = getNestedValueByDotPath(metadata as Record<string, unknown>, keyPath);
+    if (val === undefined || val === null) {
+      return {
+        token,
+        ok: false,
+        value: '',
+        sourcePath,
+        errorKind: 'missing_value',
+        error: `YAML frontmatter key "${keyPath}" not found in "${sourcePath}".`,
+      };
+    }
+    const textVal = Array.isArray(val) ? val.map((item) => String(item)).join(', ') : String(val);
+    return { token, ok: true, value: textVal, sourcePath };
+  }
+
+  if (selLower.startsWith('heading:') || selLower.startsWith('section:')) {
+    const heading = sel.slice(sel.indexOf(':') + 1).trim();
+    const extracted = extractMarkdownHeadingSection(content, heading);
+    if (extracted === null) {
+      return {
+        token,
+        ok: false,
+        value: '',
+        sourcePath,
+        errorKind: 'missing_value',
+        error: `Heading "${heading}" not found in "${sourcePath}".`,
+      };
+    }
+    return { token, ok: true, value: extracted, sourcePath };
+  }
+
+  if (selLower.startsWith('table:')) {
+    const body = sel.slice('table:'.length).trim();
+    const tableMatch = /(?:^|,)\s*t=(\d+)\s*(?:,|$)/i.exec(body);
+    const tableIndex = tableMatch ? Math.max(0, Number(tableMatch[1]) - 1) : 0;
+    const tables = parseMarkdownTables(content);
+    if (tables.length === 0 || tableIndex >= tables.length) {
+      return {
+        token,
+        ok: false,
+        value: '',
+        sourcePath,
+        errorKind: 'missing_value',
+        error: `Markdown table #${tableIndex + 1} not found in "${sourcePath}".`,
+      };
+    }
+    return resolveTableCellFromSelector(tables[tableIndex], body, sourcePath, token);
+  }
+
+  return {
+    token,
+    ok: false,
+    value: '',
+    sourcePath,
+    errorKind: 'invalid_selector',
+    error: `Unsupported Markdown link selector "${sel}" (use yaml:, heading:, or table:).`,
+  };
+}
+
+export function resolveAllLinkedCells(
+  markdown: string,
+  files: PickedVaultFile[] = [],
+  options?: { basePath?: string }
+): ResolvedLinkedCell[] {
+  return parseLinkedCellTokens(markdown).map((tok) =>
+    resolveLinkedCellToken(tok, files, options)
+  );
+}
+
+/**
+ * Replaces every resolved `{{link:...}}` token outside code spans with its live value.
+ * Values sitting inside Markdown pipe-table rows are sanitized (`\n` -> space, `|` -> `\|`).
+ */
+export function flattenLinkedCellsInMarkdown(
+  markdown: string,
+  files: PickedVaultFile[] = [],
+  options?: { basePath?: string }
+): {
+  output: string;
+  resolved: ResolvedLinkedCell[];
+  missing: ResolvedLinkedCell[];
+  resolvedCount: number;
+} {
+  const src = String(markdown ?? '');
+  const resolved = resolveAllLinkedCells(src, files, options);
+  const missing = resolved.filter((r) => !r.ok);
+  if (resolved.length === 0) {
+    return { output: src, resolved, missing, resolvedCount: 0 };
+  }
+
+  let out = src;
+  let resolvedCount = 0;
+  for (let i = resolved.length - 1; i >= 0; i--) {
+    const item = resolved[i];
+    if (!item.ok) continue;
+    const lineStart = out.lastIndexOf('\n', Math.max(0, item.token.startOffset - 1)) + 1;
+    const linePrefix = out.slice(lineStart, item.token.startOffset);
+    const inTableRow = /^\s*\|/.test(linePrefix);
+    const value = inTableRow ? sanitizePipeTableCell(item.value) : item.value;
+    out = `${out.slice(0, item.token.startOffset)}${value}${out.slice(item.token.endOffset)}`;
+    resolvedCount += 1;
+  }
+
+  return { output: out, resolved, missing, resolvedCount };
+}
+
+/**
+ * Generates a Markdown pipe table populated with live `{{link:...}}` tokens from a
+ * `.csv` file, `.md` source table, or `.md` YAML frontmatter keys.
+ */
+export function buildLinkedTableMarkdown(options: {
+  sourcePath: string;
+  sourceFile: PickedVaultFile;
+  mode: 'csv' | 'md-table' | 'md-yaml';
+  maxRows?: number;
+  align?: 'left' | 'center' | 'right';
+}): string {
+  const cleanSource = normalizeLinkRelPath(options.sourcePath || options.sourceFile.relativePath);
+  const alignSep =
+    options.align === 'center' ? ':---:' : options.align === 'right' ? '---:' : '---';
+  const limit = Math.max(1, Math.min(50, options.maxRows ?? 10));
+  const content = String(options.sourceFile.content ?? '');
+
+  if (options.mode === 'csv') {
+    const csv = parseCsvTable(content);
+    if (csv.headers.length === 0) return '';
+    const headerRow = `| ${csv.headers.map(sanitizePipeTableCell).join(' | ')} |`;
+    const sepRow = `| ${csv.headers.map(() => alignSep).join(' | ')} |`;
+    const count = Math.min(limit, csv.rows.length);
+    const dataRows: string[] = [];
+    for (let r = 0; r < count; r++) {
+      const cells = csv.headers.map(
+        (h, cIdx) => `{{link:${cleanSource}#row=${r + 1},col=${h.trim() || cIdx + 1}}}`
+      );
+      dataRows.push(`| ${cells.join(' | ')} |`);
+    }
+    return [headerRow, sepRow, ...dataRows].join('\n');
+  }
+
+  if (options.mode === 'md-table') {
+    const tables = parseMarkdownTables(content);
+    if (tables.length === 0) return '';
+    const first = tables[0];
+    const headerRow = `| ${first.headers.map(sanitizePipeTableCell).join(' | ')} |`;
+    const sepRow = `| ${first.headers.map(() => alignSep).join(' | ')} |`;
+    const count = Math.min(limit, first.rows.length);
+    const dataRows: string[] = [];
+    for (let r = 0; r < count; r++) {
+      const cells = first.headers.map(
+        (h, cIdx) => `{{link:${cleanSource}#table:row=${r + 1},col=${h.trim() || cIdx + 1}}}`
+      );
+      dataRows.push(`| ${cells.join(' | ')} |`);
+    }
+    return [headerRow, sepRow, ...dataRows].join('\n');
+  }
+
+  const { metadata } = parseYamlFrontmatter(content);
+  const keys = Object.keys(metadata).slice(0, limit);
+  if (keys.length === 0) return '';
+  const headerRow = '| Key | Value |';
+  const sepRow = `| ${alignSep} | ${alignSep} |`;
+  const dataRows = keys.map((k) => `| ${sanitizePipeTableCell(k)} | {{link:${cleanSource}#yaml:${k}}} |`);
+  return [headerRow, sepRow, ...dataRows].join('\n');
+}
+
+/**
+ * Evaluates the Bake / Export Gate for unresolved `@alias`, `+name`, `$rng:`, `{[...]}`,
+ * and `{{link:...}}` tokens.
  */
 export function evaluateBakeGate(
   markdown: string,
-  entities: Record<string, ScrollEntity> = {}
+  entities: Record<string, ScrollEntity> = {},
+  options?: { files?: PickedVaultFile[]; basePath?: string }
 ): BakeGateReport {
   const parsed = parseScrollScript(markdown, entities);
   const issues: BakeGateIssue[] = [];
@@ -745,6 +1525,20 @@ export function evaluateBakeGate(
     });
   }
 
+  const linkedResults = resolveAllLinkedCells(markdown, options?.files ?? [], {
+    basePath: options?.basePath,
+  });
+  for (const res of linkedResults) {
+    if (!res.ok) {
+      issues.push({
+        kind: 'missing_link',
+        token: res.token.raw,
+        lineIndex: res.token.lineIndex,
+        message: res.error || `Linked source could not be resolved for "${res.token.raw}".`,
+      });
+    }
+  }
+
   const blockingCount = issues.length;
   return {
     ready: blockingCount === 0,
@@ -756,9 +1550,10 @@ export function evaluateBakeGate(
 
 /**
  * Bakes ScrollScript prose into export-ready Markdown (`.md`, or input for `pandoc`/`.docx`/`.epub`/`.pdf`).
+ * - Always blocks bake when any `{{link:...}}` source file/value is missing (even when `strict: false`).
  * - Blocks by default (`strict: true`) if unresolved `@`, `+`, `$rng:`, or `{[...]}` tokens remain.
- * - When `strict: false` (or when tokens are resolved), strips `{[...]}` notes, resolves `@alias` -> `entity.name`,
- *   and rolls `$rng:<pool>$` tokens locally.
+ * - Flattens resolved linked cells (table-safe), strips `{[...]}` notes, optionally strips
+ *   `<!-- anymd:style ... -->` markers, resolves `@alias` -> `entity.name`, and rolls `$rng:<pool>$`.
  */
 export function bakeScrollScriptDocument(
   markdown: string,
@@ -769,10 +1564,14 @@ export function bakeScrollScriptDocument(
     pools?: Record<string, readonly string[]>;
     rngFn?: () => number;
     targetFormat?: 'md' | 'docx' | 'epub' | 'pdf';
+    files?: PickedVaultFile[];
+    basePath?: string;
+    stripStyleMarkers?: boolean;
   }
 ): BakeResult {
   const strict = options?.strict ?? true;
   const rollRng = options?.rollRng ?? true;
+  const stripStyleMarkers = options?.stripStyleMarkers ?? true;
   const pools = { ...DEFAULT_RNG_POOLS, ...(options?.pools ?? {}) };
   const rngFn = options?.rngFn ?? Math.random;
 
@@ -781,8 +1580,12 @@ export function bakeScrollScriptDocument(
     strict,
   });
 
-  const report = evaluateBakeGate(markdown, entities);
-  if (strict && !report.ready) {
+  const report = evaluateBakeGate(markdown, entities, {
+    files: options?.files,
+    basePath: options?.basePath,
+  });
+  const hasMissingLink = report.issues.some((i) => i.kind === 'missing_link');
+  if (hasMissingLink || (strict && !report.ready)) {
     return {
       ok: false,
       blocked: true,
@@ -791,12 +1594,20 @@ export function bakeScrollScriptDocument(
       rolledPools: [],
       strippedNoteCount: 0,
       resolvedAliasCount: 0,
+      resolvedLinkCount: 0,
+      strippedStyleMarkerCount: 0,
     };
   }
 
-  const segments = splitProtectedCode(markdown);
+  const flattened = flattenLinkedCellsInMarkdown(markdown, options?.files ?? [], {
+    basePath: options?.basePath,
+  });
+  const resolvedLinkCount = flattened.resolvedCount;
+
+  const segments = splitProtectedCode(flattened.output);
   let strippedNoteCount = 0;
   let resolvedAliasCount = 0;
+  let strippedStyleMarkerCount = 0;
   const rolledPools: Array<{ pool: string; value: string }> = [];
 
   const out = segments
@@ -809,6 +1620,17 @@ export function bakeScrollScriptDocument(
         /^<!--\s*anymd:tab\s+id="[^"]+"\s+title="[^"]*"(?:\s+parent="[^"]*")?\s*-->\r?\n?/gm,
         ''
       );
+
+      // Strip non-destructive style wrapper markers when requested
+      if (stripStyleMarkers) {
+        chunk = chunk.replace(
+          /<!--\s*\/?anymd:style(?:\s+id="[^"]*")?\s*-->/g,
+          () => {
+            strippedStyleMarkerCount += 1;
+            return '';
+          }
+        );
+      }
 
       // Strip draft-only `{[...]}` inline scroll notes (and Flying Carpet TODO hooks)
       chunk = chunk.replace(/\{\[[\s\S]*?\]\}/g, () => {
@@ -828,8 +1650,10 @@ export function bakeScrollScriptDocument(
 
       // Roll `$rng:<pool>$` tokens when requested
       if (rollRng) {
-        chunk = chunk.replace(/\$rng:([A-Za-z0-9_-]+)\$/g, (_match, pool: string) => {
-          const list = pools[pool] ?? pools.twist;
+        chunk = chunk.replace(/\$rng:([^$\r\n]+)\$/g, (match, rawPool: string) => {
+          const pool = String(rawPool || '').trim();
+          if (!pool) return match;
+          const list = pools[pool] ?? pools[pool.toLowerCase()] ?? pools.twist;
           const idx = Math.min(list.length - 1, Math.max(0, Math.floor(rngFn() * list.length)));
           const value = list[idx];
           rolledPools.push({ pool, value });
@@ -852,6 +1676,8 @@ export function bakeScrollScriptDocument(
     strippedNoteCount,
     resolvedAliasCount,
     rolledCount: rolledPools.length,
+    resolvedLinkCount,
+    strippedStyleMarkerCount,
   });
 
   return {
@@ -862,6 +1688,8 @@ export function bakeScrollScriptDocument(
     rolledPools,
     strippedNoteCount,
     resolvedAliasCount,
+    resolvedLinkCount,
+    strippedStyleMarkerCount,
   };
 }
 
@@ -1023,3 +1851,579 @@ export function deleteScrollScriptToken(
   const nextText = `${before}${collapseSpace ? after.slice(1) : after}`;
   return { nextText, caretOffset: token.start };
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Bare `$rng$` Detection, Colon Normalization & Pool Suggestion Helpers     */
+/* -------------------------------------------------------------------------- */
+
+export function normalizeRngPoolInput(rawInput: string): string {
+  return String(rawInput ?? '')
+    .trim()
+    .replace(/^:+/, '')
+    .replace(/[\r\n$]+/g, '')
+    .trim();
+}
+
+export function formatRngToken(rawInput: string): string | null {
+  const clean = normalizeRngPoolInput(rawInput);
+  if (!clean) return null;
+  return `$rng:${clean}$`;
+}
+
+/**
+ * Detects bare `$rng$` immediately ending at `cursorOffset` outside protected code spans
+ * and without overlapping any existing `$rng:<pool>$` token.
+ */
+export function detectBareRngAtCursor(
+  markdown: string,
+  cursorOffset: number
+): { start: number; end: number; raw: string } | null {
+  const src = String(markdown ?? '');
+  if (!Number.isFinite(cursorOffset) || cursorOffset < 5 || cursorOffset > src.length) {
+    return null;
+  }
+  const start = cursorOffset - 5;
+  if (src.slice(start, cursorOffset) !== '$rng$') {
+    return null;
+  }
+
+  const segments = splitProtectedCode(src);
+  const inUnprotected = segments.some(
+    (seg) => !seg.protected && start >= seg.start && cursorOffset <= seg.start + seg.value.length
+  );
+  if (!inUnprotected) return null;
+
+  // Ensure the match is not part of an existing `$rng:<pool>$` token
+  const parsed = parseScrollScript(src);
+  const overlapsExistingRng = parsed.rngTokens.some(
+    (tok) => start < tok.endOffset && cursorOffset > tok.startOffset
+  );
+  if (overlapsExistingRng) return null;
+
+  return { start, end: cursorOffset, raw: '$rng$' };
+}
+
+export function replaceBareRngRange(
+  markdown: string,
+  range: { start: number; end: number },
+  rawInput: string
+): { ok: boolean; nextText: string; token: string | null; caretOffset: number } {
+  const src = String(markdown ?? '');
+  const token = formatRngToken(rawInput);
+  if (!token) {
+    return {
+      ok: false,
+      nextText: src,
+      token: null,
+      caretOffset: Math.max(0, Math.min(src.length, range.end)),
+    };
+  }
+  const s = Math.max(0, Math.min(src.length, range.start));
+  const e = Math.max(s, Math.min(src.length, range.end));
+  const nextText = `${src.slice(0, s)}${token}${src.slice(e)}`;
+  return {
+    ok: true,
+    nextText,
+    token,
+    caretOffset: s + token.length,
+  };
+}
+
+const VAULT_RNG_CANDIDATES = new Set([
+  'rng-pools.yaml',
+  '.anymd/rng-pools.yaml',
+  'rng.yaml',
+  '.anymd/rng.yaml',
+]);
+
+export function loadVaultRngPools(files: PickedVaultFile[] = []): Record<string, string[]> {
+  const pools: Record<string, string[]> = {};
+  for (const [k, list] of Object.entries(DEFAULT_RNG_POOLS)) {
+    pools[k] = [...list];
+  }
+
+  for (const f of files || []) {
+    const rel = String(f.relativePath || f.name)
+      .replace(/\\/g, '/')
+      .replace(/^\.\//, '')
+      .toLowerCase();
+    if (!VAULT_RNG_CANDIDATES.has(rel) || !f.content) continue;
+
+    const lines = String(f.content).split(/\r?\n/);
+    let currentKey: string | null = null;
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith('#') || trimmed === '---' || trimmed === 'pools:') {
+        continue;
+      }
+      if (trimmed.startsWith('- ') && currentKey) {
+        const item = unquoteYaml(trimmed.slice(2));
+        if (item) {
+          if (!pools[currentKey]) pools[currentKey] = [];
+          pools[currentKey].push(item);
+        }
+        continue;
+      }
+      const colon = trimmed.indexOf(':');
+      if (colon <= 0) continue;
+      const key = trimmed.slice(0, colon).trim();
+      const rest = trimmed.slice(colon + 1).trim();
+      if (!key) continue;
+      if (rest.startsWith('[') && rest.endsWith(']')) {
+        const inner = rest.slice(1, -1).trim();
+        const items = inner
+          ? inner.split(',').map((s) => unquoteYaml(s)).filter(Boolean)
+          : [];
+        if (items.length > 0) {
+          pools[key] = items;
+        }
+        currentKey = null;
+      } else if (!rest) {
+        currentKey = key;
+        if (!pools[currentKey]) pools[currentKey] = [];
+      }
+    }
+  }
+
+  return pools;
+}
+
+export function filterRngPoolSuggestions(
+  query: string,
+  availablePools: readonly string[]
+): string[] {
+  const q = normalizeRngPoolInput(query).toLowerCase();
+  const seen = new Set<string>();
+  const prefix: string[] = [];
+  const substr: string[] = [];
+
+  for (const rawPool of availablePools) {
+    const name = String(rawPool || '').trim();
+    if (!name) continue;
+    const lower = name.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+
+    if (!q || lower.startsWith(q)) {
+      prefix.push(name);
+    } else if (lower.includes(q)) {
+      substr.push(name);
+    }
+  }
+
+  return [...prefix, ...substr];
+}
+
+export function rollRngPoolValue(
+  poolName: string,
+  pools: Record<string, readonly string[]> = DEFAULT_RNG_POOLS,
+  rngFn: () => number = Math.random
+): { matchedPool: boolean; poolKey: string; value: string } {
+  const target = normalizeRngPoolInput(poolName).toLowerCase();
+  if (!target) {
+    return { matchedPool: false, poolKey: '', value: '' };
+  }
+  const matchedKey = Object.keys(pools).find((k) => k.toLowerCase() === target);
+  if (!matchedKey) {
+    return { matchedPool: false, poolKey: '', value: '' };
+  }
+  const list = pools[matchedKey];
+  if (!list || list.length === 0) {
+    return { matchedPool: false, poolKey: '', value: '' };
+  }
+  const idx = Math.min(list.length - 1, Math.max(0, Math.floor(rngFn() * list.length)));
+  return { matchedPool: true, poolKey: matchedKey, value: list[idx] };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  @alias Index Card Backlinks, Safe Replace & Scoped +placeholder Helpers   */
+/* -------------------------------------------------------------------------- */
+
+export interface AliasUsageOccurrence {
+  filePath: string;
+  lineNumber: number;
+  startOffset: number;
+  endOffset: number;
+  sectionHeading: string;
+  snippet: string;
+}
+
+export interface AliasBacklinkFileGroup {
+  filePath: string;
+  count: number;
+  occurrences: AliasUsageOccurrence[];
+}
+
+function escapeAliasRegExp(s: string): string {
+  return String(s ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function slugifyEntityFileName(raw: string): string {
+  return (
+    String(raw || '')
+      .toLowerCase()
+      .replace(/^@+/, '')
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'entity'
+  );
+}
+
+function nearestHeadingAtOffset(text: string, offset: number): string {
+  const before = text.slice(0, offset);
+  const lines = before.split(/\r?\n/);
+  let inFence = false;
+  let lastHeading = '';
+  for (const line of lines) {
+    const t = line.trim();
+    if (/^```/.test(t)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const hm = /^(#{1,6})\s+(.+?)\s*$/.exec(t);
+    if (hm) lastHeading = hm[2].trim();
+  }
+  return lastHeading;
+}
+
+/**
+ * Scans loaded vault Markdown files for every valid `@alias` occurrence (ignoring emails
+ * and fenced/inline code blocks via `parseScrollScript`).
+ */
+export function findAliasBacklinks(
+  files: PickedVaultFile[],
+  aliasName: string,
+  options?: { activePath?: string; activeContent?: string }
+): { totalMatches: number; files: AliasBacklinkFileGroup[] } {
+  const clean = String(aliasName ?? '').replace(/^@+/, '').trim();
+  if (!clean) return { totalMatches: 0, files: [] };
+  const targetLower = clean.toLowerCase();
+  const activeNorm = options?.activePath ? normalizeLinkRelPath(options.activePath).toLowerCase() : '';
+
+  const working: PickedVaultFile[] = [];
+  let sawActive = false;
+  for (const f of files || []) {
+    const fNorm = normalizeLinkRelPath(f.relativePath || f.name).toLowerCase();
+    if (activeNorm && fNorm === activeNorm && options?.activeContent !== undefined) {
+      sawActive = true;
+      working.push({ ...f, content: options.activeContent });
+    } else {
+      working.push(f);
+    }
+  }
+  if (activeNorm && !sawActive && options?.activeContent !== undefined) {
+    working.push({
+      name: options.activePath!.split('/').pop() || options.activePath!,
+      relativePath: options.activePath!,
+      content: options.activeContent,
+      lastModified: Date.now(),
+    });
+  }
+
+  const groups: AliasBacklinkFileGroup[] = [];
+  let totalMatches = 0;
+
+  for (const f of working) {
+    const rel = normalizeLinkRelPath(f.relativePath || f.name);
+    const lower = rel.toLowerCase();
+    if (!lower.endsWith('.md') || lower.endsWith('.bak')) continue;
+    const content = String(f.content ?? '');
+    const parsed = parseScrollScript(content);
+    const lineStarts = buildLineStarts(content);
+    const occurrences: AliasUsageOccurrence[] = [];
+
+    for (const al of parsed.aliases) {
+      if (al.alias.toLowerCase() !== targetLower) continue;
+      const lineIdx = al.lineIndex;
+      const lineStart = lineStarts[lineIdx] ?? 0;
+      const nextNl = content.indexOf('\n', lineStart);
+      const lineEnd = nextNl >= 0 ? nextNl : content.length;
+      const snippet = content.slice(lineStart, lineEnd).trim().slice(0, 140);
+      occurrences.push({
+        filePath: rel,
+        lineNumber: lineIdx + 1,
+        startOffset: al.startOffset,
+        endOffset: al.endOffset,
+        sectionHeading: nearestHeadingAtOffset(content, al.startOffset),
+        snippet,
+      });
+    }
+
+    if (occurrences.length > 0) {
+      totalMatches += occurrences.length;
+      groups.push({ filePath: rel, count: occurrences.length, occurrences });
+    }
+  }
+
+  groups.sort((a, b) => a.filePath.localeCompare(b.filePath));
+  return { totalMatches, files: groups };
+}
+
+/**
+ * Replaces every valid `@aliasName` occurrence (boundary-safe, email-safe, code-block-safe).
+ */
+export function replaceAliasTokenInText(
+  text: string,
+  aliasName: string,
+  replacement: string
+): { text: string; count: number } {
+  const clean = String(aliasName ?? '').replace(/^@+/, '').trim();
+  if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(clean)) {
+    return { text: String(text ?? ''), count: 0 };
+  }
+  const segments = splitProtectedCode(String(text ?? ''));
+  const re = new RegExp(`@${escapeAliasRegExp(clean)}(?![A-Za-z0-9_-])`, 'gi');
+  let count = 0;
+
+  const out = segments
+    .map((seg) => {
+      if (seg.protected) return seg.value;
+      return seg.value.replace(re, (match, offset: number, whole: string) => {
+        const prevChar = offset > 0 ? whole[offset - 1] : undefined;
+        if (!isTokenBoundaryChar(prevChar)) return match;
+        count += 1;
+        return replacement;
+      });
+    })
+    .join('');
+
+  return { text: out, count };
+}
+
+export function replaceAliasAcrossFiles(
+  files: PickedVaultFile[],
+  aliasName: string,
+  replacement: string,
+  options?: { scopeDir?: string | null; onlyPath?: string | null }
+): {
+  updates: Array<{ relativePath: string; content: string }>;
+  totalReplacements: number;
+  matchedFiles: number;
+} {
+  const updates: Array<{ relativePath: string; content: string }> = [];
+  let totalReplacements = 0;
+  const scopeLower = options?.scopeDir ? normalizeLinkRelPath(options.scopeDir).toLowerCase() : '';
+  const onlyLower = options?.onlyPath ? normalizeLinkRelPath(options.onlyPath).toLowerCase() : '';
+
+  for (const f of files || []) {
+    const rel = normalizeLinkRelPath(f.relativePath || f.name);
+    const lower = rel.toLowerCase();
+    if (!lower.endsWith('.md') || lower.endsWith('.bak')) continue;
+    if (onlyLower && lower !== onlyLower) continue;
+    if (!onlyLower && scopeLower && lower !== scopeLower && !lower.startsWith(`${scopeLower}/`)) {
+      continue;
+    }
+    const res = replaceAliasTokenInText(f.content || '', aliasName, replacement);
+    if (res.count > 0) {
+      updates.push({ relativePath: f.relativePath, content: res.text });
+      totalReplacements += res.count;
+    }
+  }
+
+  return { updates, totalReplacements, matchedFiles: updates.length };
+}
+
+export async function resolveAliasGloballyAtomic(
+  files: PickedVaultFile[],
+  aliasName: string,
+  replacement: string,
+  options: {
+    scope: 'current' | 'scope' | 'vault';
+    activePath?: string;
+    scopeDir?: string | null;
+    dirHandle?: FsaDirectoryHandleLike | null;
+  }
+): Promise<{
+  nextFiles: PickedVaultFile[];
+  totalReplacements: number;
+  bakPaths: string[];
+  updatedPaths: string[];
+}> {
+  const cleanRep = String(replacement ?? '').trim();
+  if (!cleanRep) {
+    return { nextFiles: files, totalReplacements: 0, bakPaths: [], updatedPaths: [] };
+  }
+  const res = replaceAliasAcrossFiles(files, aliasName, cleanRep, {
+    onlyPath: options.scope === 'current' ? options.activePath : null,
+    scopeDir: options.scope === 'scope' ? options.scopeDir : null,
+  });
+  if (res.updates.length === 0) {
+    return { nextFiles: files, totalReplacements: 0, bakPaths: [], updatedPaths: [] };
+  }
+  if (res.updates.length === 1) {
+    const single = res.updates[0];
+    const write = await atomicUpsertVaultFile(files, single.relativePath, single.content, {
+      dirHandle: options.dirHandle,
+      event: 'onDocumentSaved',
+      reason: `alias_resolve_${aliasName}`,
+    });
+    return {
+      nextFiles: write.nextFiles,
+      totalReplacements: res.totalReplacements,
+      bakPaths: write.bakPath ? [write.bakPath] : [],
+      updatedPaths: [write.path],
+    };
+  }
+  const commit = atomicBulkCommit(files, res.updates, `alias_resolve_${aliasName}`);
+  return {
+    nextFiles: commit.nextFiles,
+    totalReplacements: res.totalReplacements,
+    bakPaths: commit.bakPaths,
+    updatedPaths: commit.updatedPaths,
+  };
+}
+
+/**
+ * Replaces `+plusName` with `replacement`: defaults to `'current'` document for instant drafting
+ * flow, or `'vault'` when the user toggles whole-vault apply. Always snapshots `.bak` first.
+ */
+export async function replacePlusScopedAtomic(
+  files: PickedVaultFile[],
+  plusName: string,
+  replacement: string,
+  options: {
+    scope: 'current' | 'vault';
+    activePath: string;
+    dirHandle?: FsaDirectoryHandleLike | null;
+  }
+): Promise<{
+  nextFiles: PickedVaultFile[];
+  totalReplacements: number;
+  bakPaths: string[];
+  updatedPaths: string[];
+}> {
+  const cleanRep = String(replacement ?? '').trim();
+  if (!cleanRep) {
+    return { nextFiles: files, totalReplacements: 0, bakPaths: [], updatedPaths: [] };
+  }
+  if (options.scope === 'current') {
+    const activeLower = normalizeLinkRelPath(options.activePath).toLowerCase();
+    const target = files.find(
+      (f) => normalizeLinkRelPath(f.relativePath || f.name).toLowerCase() === activeLower
+    );
+    if (!target) {
+      return { nextFiles: files, totalReplacements: 0, bakPaths: [], updatedPaths: [] };
+    }
+    const res = replacePlusTokenInText(target.content || '', plusName, cleanRep);
+    if (res.count === 0) {
+      return { nextFiles: files, totalReplacements: 0, bakPaths: [], updatedPaths: [] };
+    }
+    const write = await atomicUpsertVaultFile(files, target.relativePath, res.text, {
+      dirHandle: options.dirHandle,
+      event: 'onDocumentSaved',
+      reason: `plus_replace_current_${plusName}`,
+    });
+    return {
+      nextFiles: write.nextFiles,
+      totalReplacements: res.count,
+      bakPaths: write.bakPath ? [write.bakPath] : [],
+      updatedPaths: [write.path],
+    };
+  }
+
+  const bulk = renamePlusTokenAcrossFiles(files, plusName, cleanRep);
+  if (bulk.updates.length === 0) {
+    return { nextFiles: files, totalReplacements: 0, bakPaths: [], updatedPaths: [] };
+  }
+  const commit = atomicBulkCommit(files, bulk.updates, `plus_replace_vault_${plusName}`);
+  return {
+    nextFiles: commit.nextFiles,
+    totalReplacements: bulk.totalReplacements,
+    bakPaths: commit.bakPaths,
+    updatedPaths: commit.updatedPaths,
+  };
+}
+
+/**
+ * Atomically saves an `@alias` Index Card record to `entities.yaml` (`.bak` + `.tmp`)
+ * and optionally syncs its companion `world-bible/<slug>.md` card.
+ */
+export async function saveAliasIndexCardAtomic(
+  files: PickedVaultFile[],
+  entities: Record<string, ScrollEntity>,
+  entity: ScrollEntity,
+  options?: {
+    entitiesPath?: string;
+    syncWorldBible?: boolean;
+    dirHandle?: FsaDirectoryHandleLike | null;
+  }
+): Promise<{
+  nextFiles: PickedVaultFile[];
+  nextEntities: Record<string, ScrollEntity>;
+  entitiesPath: string;
+  worldBiblePath: string | null;
+  bakPaths: string[];
+}> {
+  const cleanAlias = entity.alias.replace(/^@+/, '').replace(/^\++/, '').trim();
+  const slug = slugifyEntityFileName(cleanAlias);
+  const worldBiblePath = options?.syncWorldBible
+    ? entity.worldBiblePath || `world-bible/${slug}.md`
+    : entity.worldBiblePath;
+
+  const normalized: ScrollEntity = {
+    ...entity,
+    alias: cleanAlias,
+    name: (entity.name || cleanAlias).trim(),
+    role: (entity.role || entity.type || 'character').trim(),
+    summary: (entity.summary || '').trim(),
+    traits: Array.isArray(entity.traits) ? entity.traits.map((t) => t.trim()).filter(Boolean) : [],
+    ...(entity.type ? { type: entity.type } : {}),
+    ...(entity.fields ? { fields: { ...entity.fields } } : {}),
+    ...(worldBiblePath ? { worldBiblePath } : {}),
+  };
+
+  const nextEntities = upsertEntity(entities, normalized);
+  const targetEntitiesPath = options?.entitiesPath || 'entities.yaml';
+  const bakPaths: string[] = [];
+
+  const yamlText = stringifyEntitiesYaml(nextEntities);
+  const entWrite = await atomicUpsertVaultFile(files, targetEntitiesPath, yamlText, {
+    dirHandle: options?.dirHandle,
+    event: 'onDocumentSaved',
+    reason: `alias_card_save_${cleanAlias}`,
+  });
+  let nextFiles = entWrite.nextFiles;
+  if (entWrite.bakPath) bakPaths.push(entWrite.bakPath);
+
+  let savedWorldBiblePath: string | null = null;
+  if (options?.syncWorldBible && worldBiblePath) {
+    const fieldLines = Object.entries(normalized.fields ?? {})
+      .filter(([k, v]) => k.trim() && v.trim())
+      .map(([k, v]) => `- **${k}:** ${v.trim()}`);
+    const cardMd = [
+      '---',
+      `alias: ${JSON.stringify(normalized.alias)}`,
+      `name: ${JSON.stringify(normalized.name)}`,
+      `entity_type: ${JSON.stringify(normalized.type || 'character')}`,
+      `role: ${JSON.stringify(normalized.role)}`,
+      `traits: [${normalized.traits.map((t) => JSON.stringify(t)).join(', ')}]`,
+      'type: world_bible_entity',
+      '---',
+      '',
+      `# ${normalized.name} (@${normalized.alias})`,
+      '',
+      normalized.summary || '_Summary pending._',
+      '',
+      ...(fieldLines.length > 0 ? ['## Fields', ...fieldLines, ''] : []),
+    ].join('\n');
+
+    const wbWrite = await atomicUpsertVaultFile(nextFiles, worldBiblePath, cardMd, {
+      dirHandle: options?.dirHandle,
+      event: 'onDocumentSaved',
+      reason: `alias_card_wb_${cleanAlias}`,
+    });
+    nextFiles = wbWrite.nextFiles;
+    savedWorldBiblePath = wbWrite.path;
+    if (wbWrite.bakPath) bakPaths.push(wbWrite.bakPath);
+  }
+
+  return {
+    nextFiles,
+    nextEntities,
+    entitiesPath: entWrite.path,
+    worldBiblePath: savedWorldBiblePath,
+    bakPaths,
+  };
+}
+
+

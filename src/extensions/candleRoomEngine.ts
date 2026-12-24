@@ -14,6 +14,7 @@ import {
   renamePlusTokenAcrossFiles,
   stringifyEntitiesYaml,
   upsertEntity,
+  type AliasEntityType,
   type ScrollEntity,
 } from './scrollScript';
 
@@ -38,6 +39,8 @@ export interface BioCardDraft {
   traits: string[];
   summary: string;
   worldBibleSlug?: string;
+  type?: AliasEntityType;
+  fields?: Record<string, string>;
 }
 
 function escapeRegExp(s: string): string {
@@ -263,6 +266,8 @@ export function promoteTokenToEntity(
     summary: bio.summary.trim(),
     traits: bio.traits.map((t) => t.trim()).filter(Boolean),
     worldBiblePath,
+    ...(bio.type ? { type: bio.type } : {}),
+    ...(bio.fields && Object.keys(bio.fields).length > 0 ? { fields: { ...bio.fields } } : {}),
   };
 
   const nextEntities = upsertEntity(entities, entityRecord);
@@ -276,6 +281,7 @@ export function promoteTokenToEntity(
     '---',
     `alias: ${JSON.stringify(entityRecord.alias)}`,
     `name: ${JSON.stringify(entityRecord.name)}`,
+    ...(entityRecord.type ? [`entity_type: ${JSON.stringify(entityRecord.type)}`] : []),
     `role: ${JSON.stringify(entityRecord.role)}`,
     `traits: [${entityRecord.traits.map((t) => JSON.stringify(t)).join(', ')}]`,
     'type: world_bible_entity',

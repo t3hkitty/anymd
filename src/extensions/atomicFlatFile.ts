@@ -167,7 +167,7 @@ interface FsaFileHandleLike {
   createWritable: () => Promise<FsaWritableLike>;
 }
 
-interface FsaDirectoryHandleLike {
+export interface FsaDirectoryHandleLike {
   getDirectoryHandle: (name: string, opts?: { create?: boolean }) => Promise<FsaDirectoryHandleLike>;
   getFileHandle: (name: string, opts?: { create?: boolean }) => Promise<FsaFileHandleLike>;
   removeEntry?: (name: string) => Promise<void>;
